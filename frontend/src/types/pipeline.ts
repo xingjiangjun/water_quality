@@ -48,6 +48,7 @@ export interface PipelineReport {
     dosage_p10: number
     dosage_p90: number
   }
+  warnings?: string[]
   files_used: { name: string; category: string; rows: number | null }[]
   outputs: { merged: string; train: string }
 }

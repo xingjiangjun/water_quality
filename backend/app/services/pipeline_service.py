@@ -338,6 +338,7 @@ def run_pipeline(
     range_rules: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     steps: list[dict[str, str]] = []
+    warnings: list[str] = []
 
     def step(title: str, detail: str) -> None:
         steps.append({"title": title, "detail": detail})
@@ -362,9 +363,19 @@ def run_pipeline(
                 frames.append(LOADERS[category](path))
         merged = pd.concat(frames, ignore_index=True)
         if category == "temperature":
+            dup_days = int(merged["date"].duplicated().sum())
+            if dup_days > 0:
+                warnings.append(f"水温表存在 {dup_days} 个重复日期，已保留先出现的记录，请检查是否误传了重复文件")
             return merged.drop_duplicates(subset=["date"])
         if category == "加药指标":
             return merged
+        # 多文件时段重叠检测：重叠分钟将按均值合并，修订版数据请删除旧文件后重跑
+        dup_minutes = int(merged["timestamp"].duplicated().sum())
+        if dup_minutes > 0 and len(frames) > 1:
+            warnings.append(
+                f"{category} 的 {len(frames)} 个文件存在 {dup_minutes} 分钟时段重叠，"
+                "重叠时段已按均值合并；若其中一份是修订/重复数据，请在文件列表中删除旧文件后重新运行"
+            )
         return merged.groupby("timestamp", as_index=False).mean().sort_values("timestamp")
 
     chemical = load_category("chemical")
@@ -471,6 +482,7 @@ def run_pipeline(
             "cleaning": cleaning_stats,
             **dosage_stats,
         },
+        "warnings": warnings,
         "files_used": [
             {"name": f["name"], "category": f["category"], "rows": f["rows"]}
             for fs in by_category.values()

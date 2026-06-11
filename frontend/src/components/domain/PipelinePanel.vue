@@ -285,6 +285,15 @@ const statCards = computed(() => {
         </div>
 
         <template v-if="report">
+          <el-alert
+            v-for="warning in report.warnings ?? []"
+            :key="warning"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="warning"
+            class="overlap-alert"
+          />
           <div class="stat-grid">
             <StatCard v-for="card in statCards" :key="card.label" v-bind="card" />
           </div>
@@ -453,6 +462,11 @@ const statCards = computed(() => {
   margin-top: 10px;
   font-size: 11px;
   color: var(--wq-text-secondary);
+}
+
+.overlap-alert {
+  margin-bottom: 12px;
+  border: 1px solid rgba(230, 162, 60, 0.35);
 }
 
 .stat-grid {
