@@ -1,0 +1,107 @@
+# 水质混凝投药与矾花图像预测平台
+
+水处理混凝投药辅助决策原型系统：基于 Vue 3 + FastAPI 的网站框架，包含 mock 模型服务与清晰的 API 契约，为后续接入真实预测模型预留扩展点。
+
+> **重要说明**：本系统当前为算法原型，所有模型均为 mock 实现，输出仅用于辅助决策，不直接控制投药设备。
+
+## 工艺滞后关系（核心域逻辑）
+
+```text
+投药时刻      t
+矾花图像      t + 24 min
+出水浊度标签  t + 48 min
+```
+
+例如 1:00 投药与原水工况 → 1:24 矾花图像 → 1:48 对应出水浊度。代码中以常量固定：
+
+```python
+FLOC_LAG_MINUTES = 24
+EFFLUENT_LAG_MINUTES = 48
+FLOC_TO_EFFLUENT_LAG_MINUTES = 24
+```
+
+## 技术栈
+
+- **前端**：Vue 3 + TypeScript + Vite + Vue Router + Pinia + Element Plus + ECharts + Axios + Day.js
+- **后端**：Python 3.11+ + FastAPI + Pydantic v2 + Uvicorn
+- **测试**：Pytest（后端 10 个用例）
+
+## 快速启动
+
+### 后端（端口 8000）
+
+```bash
+cd backend
+python3 -m venv .venv            # 已创建则跳过
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+接口文档：http://localhost:8000/docs
+
+### 前端（端口 5173）
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+访问 http://localhost:5173 。开发模式下 Vite 将 `/api` 代理到 `http://localhost:8000`；如后端部署在其他地址，复制 `frontend/.env.example` 为 `.env` 并设置 `VITE_API_BASE_URL`。
+
+### 运行后端测试
+
+```bash
+cd backend
+.venv/bin/python -m pytest app/tests -q
+```
+
+## 主要页面
+
+| 路由 | 页面 | 说明 |
+| --- | --- | --- |
+| `/` | 首页看板 | 功能入口、运行趋势、数据质量概览 |
+| `/prediction/turbidity` | 出水浊度预测 | t 时刻水质 + 投药量 → t + 48 min 出水浊度 |
+| `/recommendation/dosage` | 加药量推荐 | 目标出水浊度 → 推荐剂量 + 候选剂量曲线 |
+| `/assessment/floc-image` | 矾花图像评估 | 上传图像 → 状态评估 + 出水浊度预测（图像时刻 + 24 min） |
+| `/data/management` | 数据管理 | 四类核心数据 mock 展示 |
+| `/data/schema` | 字段与数据集 | 8 张规划数据表的字段定义 |
+| `/model/status` | 模型状态 | mock 模型注册表 |
+| `/settings` | 系统设置 | 滞后常量等只读配置 |
+
+## 主要 API（前缀 `/api/v1`）
+
+| 方法 | 路径 | 功能 |
+| --- | --- | --- |
+| GET | `/health` | 健康检查 |
+| POST | `/predictions/effluent-turbidity` | 出水浊度预测 |
+| POST | `/dosage/recommendation` | 加药量推荐 |
+| POST | `/images/floc-assessment` | 矾花图像评估（multipart） |
+| GET | `/datasets/schema` | 数据表定义 |
+| GET | `/datasets/mock/sensor-records` | mock 传感器数据 |
+| GET | `/models/status` | 模型状态 |
+
+详细请求/响应示例见 `docs/api-contract.md` 与 FastAPI 自动文档。
+
+## Mock 模型说明
+
+- `tabular_turbidity_mock_v1`：指数衰减去除曲线 + pH/温度/负荷修正，输出确定性可复现，**非真实训练模型**。
+- `dosage_optimizer_mock_v1`：以浊度模型为正向模型，从低到高扫描候选剂量，返回满足「目标 − 安全裕度」的最低剂量；不可达时返回最大剂量并标记高风险。
+- `floc_image_mock_v1`：按文件名 + 大小确定性生成伪特征与评估结果，不做真实视觉计算。
+- `multimodal_fusion_placeholder_v1`：规划中的多模态融合占位。
+
+## 项目结构
+
+```text
+backend/   FastAPI 应用（api / schemas / services / mock_models / tests）
+frontend/  Vue 3 应用（views / components / api / stores / types）
+docs/      API 契约文档
+```
+
+## 下一步规划
+
+1. 真实数据导入与校验流水线
+2. LightGBM / CatBoost 替换表格 mock 模型
+3. 图像特征提取流水线与 CNN 矾花模型
+4. 模型注册与版本管理
+5. 加药推荐影子运行评估
