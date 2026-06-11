@@ -11,6 +11,7 @@ export const useAppStore = defineStore('app', {
       default_image_sampling_minutes: 5,
       abnormal_image_sampling_minutes: 1,
       default_safety_margin: 0.05,
+      pac_concentration_kg_per_l: 0.294,
       api_base_url: (import.meta.env.VITE_API_BASE_URL as string | undefined) || '同源代理 /api'
     }
   })

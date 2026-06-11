@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import dayjs from 'dayjs'
+import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/common/PageHeader.vue'
-import { fetchModelStatus } from '@/api/datasets'
+import { fetchModelStatus, setActiveModel } from '@/api/datasets'
 import type { ModelStatus } from '@/types/dataset'
 
 const models = ref<ModelStatus[]>([])
 const loading = ref(true)
+const switching = ref('')
 
 onMounted(async () => {
   try {
@@ -16,9 +18,22 @@ onMounted(async () => {
   }
 })
 
+async function activate(model: ModelStatus) {
+  switching.value = model.model_name
+  try {
+    models.value = await setActiveModel(model.task, model.model_name)
+    ElMessage.success(`已将「${model.task_title}」的当前模型切换为 ${model.model_name}`)
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  } finally {
+    switching.value = ''
+  }
+}
+
 function statusConfig(status: string) {
   if (status === 'mock_running') return { type: 'success' as const, label: 'Mock 运行中' }
   if (status === 'planned') return { type: 'info' as const, label: '规划中' }
+  if (status === 'trained') return { type: 'warning' as const, label: '已训练' }
   return { type: 'warning' as const, label: status }
 }
 </script>
@@ -27,18 +42,29 @@ function statusConfig(status: string) {
   <div>
     <PageHeader
       title="模型状态"
-      description="当前所有模型均为 mock 占位实现，用于验证 API 契约与页面流程，后续将替换为真实模型。"
+      description="模型注册表：每类任务可注册多个模型并切换当前使用的版本。真实模型训练完成后注册进来即可替换 mock。"
     />
 
     <div class="model-grid" v-loading="loading">
-      <div v-for="model in models" :key="model.model_name" class="glass-card model-card">
+      <div
+        v-for="model in models"
+        :key="model.model_name"
+        class="glass-card model-card"
+        :class="{ 'is-active': model.is_active }"
+      >
         <div class="model-head">
           <span class="model-name">{{ model.model_name }}</span>
-          <el-tag :type="statusConfig(model.status).type" effect="dark" size="small">
-            {{ statusConfig(model.status).label }}
-          </el-tag>
+          <div class="model-tags">
+            <el-tag v-if="model.is_active" type="warning" effect="dark" size="small">当前使用</el-tag>
+            <el-tag :type="statusConfig(model.status).type" effect="dark" size="small">
+              {{ statusConfig(model.status).label }}
+            </el-tag>
+          </div>
         </div>
-        <div class="model-type">{{ model.model_type }}</div>
+        <div class="model-type">
+          <el-tag size="small" effect="plain" type="info">{{ model.task_title }}</el-tag>
+          <span class="model-type-text">{{ model.model_type }}</span>
+        </div>
         <el-descriptions :column="1" size="small" class="model-desc">
           <el-descriptions-item label="版本">{{ model.version }}</el-descriptions-item>
           <el-descriptions-item label="更新时间">
@@ -48,6 +74,16 @@ function statusConfig(status: string) {
           <el-descriptions-item label="输出">{{ model.output_schema }}</el-descriptions-item>
         </el-descriptions>
         <el-alert :title="model.notes" type="info" :closable="false" class="model-note" />
+        <el-button
+          v-if="model.selectable && !model.is_active"
+          type="primary"
+          plain
+          class="model-activate"
+          :loading="switching === model.model_name"
+          @click="activate(model)"
+        >
+          设为当前模型
+        </el-button>
       </div>
     </div>
   </div>
@@ -63,12 +99,24 @@ function statusConfig(status: string) {
 
 .model-card {
   padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+}
+
+.model-card.is-active {
+  border-color: rgba(230, 162, 60, 0.55);
+  box-shadow: 0 0 18px rgba(230, 162, 60, 0.12);
 }
 
 .model-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.model-tags {
+  display: flex;
+  gap: 6px;
 }
 
 .model-name {
@@ -79,12 +127,23 @@ function statusConfig(status: string) {
 }
 
 .model-type {
-  margin: 8px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.model-type-text {
   font-size: 13px;
   color: var(--wq-text-secondary);
 }
 
 .model-note {
   margin-top: 12px;
+}
+
+.model-activate {
+  margin-top: 12px;
+  align-self: flex-end;
 }
 </style>

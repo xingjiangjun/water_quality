@@ -34,17 +34,14 @@ const router = createRouter({
           meta: { title: '矾花图像评估' }
         },
         {
-          path: 'data/management',
-          name: 'data-management',
-          component: () => import('@/views/DataManagementView.vue'),
-          meta: { title: '数据管理' }
+          path: 'data',
+          name: 'data-center',
+          component: () => import('@/views/DataCenterView.vue'),
+          meta: { title: '数据中心' }
         },
-        {
-          path: 'data/schema',
-          name: 'dataset-schema',
-          component: () => import('@/views/DatasetSchemaView.vue'),
-          meta: { title: '字段与数据集' }
-        },
+        // 旧路由重定向，保持外部链接兼容
+        { path: 'data/management', redirect: { path: '/data', query: { tab: 'browse' } } },
+        { path: 'data/schema', redirect: { path: '/data', query: { tab: 'schema' } } },
         {
           path: 'model/status',
           name: 'model-status',

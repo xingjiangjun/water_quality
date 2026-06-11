@@ -25,6 +25,9 @@ def test_recommended_dosage_within_bounds():
     assert PAYLOAD["min_dosage"] <= body["recommended_dosage"] <= PAYLOAD["max_dosage"]
     assert len(body["candidate_curve"]) > 0
     assert body["target_time"] == "2026-01-01T01:48:00"
+    # 推荐指标(kg/kt)应换算出对应泵流量: kg/kt × flow / 1000 / 0.294 / 60
+    expected_pump = body["recommended_dosage"] * PAYLOAD["flow_rate"] / 1000 / 0.294 / 60
+    assert abs(body["equivalent_pump_rate_lpm"] - expected_pump) < 0.1
 
 
 def test_unreachable_target_returns_max_dosage_and_high_risk():

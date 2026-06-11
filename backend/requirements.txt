@@ -5,3 +5,6 @@ pydantic-settings>=2.2
 python-multipart>=0.0.9
 pytest>=8.0
 httpx>=0.27
+# 数据流水线（scripts/build_dataset.py）
+pandas>=2.2
+openpyxl>=3.1

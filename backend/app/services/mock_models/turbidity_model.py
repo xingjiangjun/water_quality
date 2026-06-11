@@ -25,13 +25,14 @@ def predict_effluent_turbidity(
     flow_rate: float,
     coagulant_dosage: float,
 ) -> dict:
-    # 指数衰减去除曲线：需药量随原水浊度增加，常规剂量下残余浊度约为原水的 2% ~ 4%
-    dose_demand = 8.0 + raw_turbidity * 0.6
-    remaining_fraction = 0.985 * math.exp(-4.0 * coagulant_dosage / dose_demand) + 0.015
+    # 指数衰减去除曲线，参数按现场数据标定：
+    # 原水 4~8 NTU、投药指标 35~45 kg/kt 时，出水约 0.3~0.6 NTU
+    dose_demand = 20.0 + raw_turbidity * 1.8
+    remaining_fraction = 0.65 * math.exp(-2.4 * coagulant_dosage / dose_demand) + 0.04
     predicted = raw_turbidity * remaining_fraction
 
     # 过量投加的轻微反弹（胶体再稳）
-    reasonable_max_dose = 12.0 + raw_turbidity * 0.9
+    reasonable_max_dose = dose_demand * 1.6
     overdose = max(0.0, coagulant_dosage - reasonable_max_dose)
     predicted += overdose * 0.02
 
@@ -94,7 +95,7 @@ def _explanations(
     overdose: float,
 ) -> list[ExplanationItem]:
     items: list[ExplanationItem] = []
-    if raw_turbidity > 30:
+    if raw_turbidity > 15:
         items.append(ExplanationItem(feature="raw_turbidity", effect="原水浊度较高，预测出水浊度上升"))
     else:
         items.append(ExplanationItem(feature="raw_turbidity", effect="原水浊度处于常规范围，对出水影响有限"))

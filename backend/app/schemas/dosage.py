@@ -12,10 +12,11 @@ class DosageRecommendationRequest(BaseModel):
     raw_ph: float = Field(..., ge=0, le=14)
     flow_rate: float = Field(..., ge=0)
     target_effluent_turbidity: float = Field(..., gt=0, description="目标出水浊度 NTU")
-    min_dosage: float = Field(5.0, ge=0)
-    max_dosage: float = Field(60.0, gt=0)
-    dosage_step: float = Field(1.0, gt=0)
+    min_dosage: float = Field(5.0, ge=0, description="最小投药指标 kg/kt")
+    max_dosage: float = Field(60.0, gt=0, description="最大投药指标 kg/kt")
+    dosage_step: float = Field(1.0, gt=0, description="搜索步长 kg/kt")
     safety_margin: float = Field(0.05, ge=0, description="安全裕度 NTU")
+    coagulant_concentration: float = Field(0.294, gt=0, description="PAC 药液浓度 kg/L，用于换算泵流量")
 
     @model_validator(mode="after")
     def check_dosage_range(self) -> "DosageRecommendationRequest":
@@ -32,7 +33,8 @@ class CandidatePoint(BaseModel):
 class DosageRecommendationResponse(BaseModel):
     sample_time: datetime
     target_time: datetime  # = sample_time + 48 min（滞后对齐）
-    recommended_dosage: float
+    recommended_dosage: float  # 推荐投药指标 kg/kt
+    equivalent_pump_rate_lpm: float  # 当前水量下对应的加药泵流量 dm³/min
     predicted_effluent_turbidity: float
     target_effluent_turbidity: float
     safety_margin: float

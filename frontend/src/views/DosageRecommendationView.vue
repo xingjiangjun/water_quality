@@ -10,15 +10,16 @@ import type { DosageRecommendationResponse } from '@/types/dosage'
 
 const form = reactive({
   sample_time: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
-  raw_turbidity: 18.5,
-  raw_temperature: 16.2,
-  raw_ph: 7.4,
-  flow_rate: 1200,
+  raw_turbidity: 6.5,
+  raw_temperature: 27,
+  raw_ph: 7.9,
+  flow_rate: 1626,
   target_effluent_turbidity: 0.5,
   min_dosage: 5,
   max_dosage: 60,
   dosage_step: 1,
-  safety_margin: 0.05
+  safety_margin: 0.05,
+  coagulant_concentration: 0.294
 })
 
 const loading = ref(false)
@@ -47,7 +48,7 @@ const curveOption = computed<EChartsOption>(() => {
     grid: { left: 56, right: 24, top: 44, bottom: 40 },
     xAxis: {
       type: 'category',
-      name: '投药量 mg/L',
+      name: '投药指标 kg/kt',
       nameLocation: 'middle',
       nameGap: 26,
       nameTextStyle: { color: '#8da6c9' },
@@ -174,25 +175,37 @@ function formatTime(value?: string) {
               </el-input-number>
             </el-form-item>
 
-            <el-divider content-position="left">剂量搜索约束</el-divider>
-            <el-form-item label="最小剂量">
+            <el-divider content-position="left">指标搜索约束（kg/kt）</el-divider>
+            <el-form-item label="指标下限">
               <el-input-number v-model="form.min_dosage" :min="0" style="width: 100%">
-                <template #suffix>mg/L</template>
+                <template #suffix>kg/kt</template>
               </el-input-number>
             </el-form-item>
-            <el-form-item label="最大剂量">
+            <el-form-item label="指标上限">
               <el-input-number v-model="form.max_dosage" :min="1" style="width: 100%">
-                <template #suffix>mg/L</template>
+                <template #suffix>kg/kt</template>
               </el-input-number>
             </el-form-item>
             <el-form-item label="搜索步长">
               <el-input-number v-model="form.dosage_step" :min="0.1" :step="0.1" style="width: 100%">
-                <template #suffix>mg/L</template>
+                <template #suffix>kg/kt</template>
               </el-input-number>
             </el-form-item>
             <el-form-item label="安全裕度">
               <el-input-number v-model="form.safety_margin" :min="0" :max="1" :step="0.01" style="width: 100%">
                 <template #suffix>NTU</template>
+              </el-input-number>
+            </el-form-item>
+            <el-form-item label="PAC 药液浓度">
+              <el-input-number
+                v-model="form.coagulant_concentration"
+                :min="0.01"
+                :max="2"
+                :step="0.001"
+                :precision="3"
+                style="width: 100%"
+              >
+                <template #suffix>kg/L</template>
               </el-input-number>
             </el-form-item>
 
@@ -207,16 +220,20 @@ function formatTime(value?: string) {
         <div v-if="result" class="result-area">
           <div class="recommend-banner glass-card is-static">
             <div class="recommend-main">
-              <div class="recommend-label">推荐投药量（建议值，需人工确认）</div>
+              <div class="recommend-label">推荐加药指标（建议值，需人工确认）</div>
               <div class="recommend-value-row">
                 <span class="metric-value recommend-value">{{ result.recommended_dosage.toFixed(1) }}</span>
-                <span class="recommend-unit">mg/L</span>
+                <span class="recommend-unit">kg/kt</span>
                 <RiskTag :risk="result.risk_level" />
+              </div>
+              <div class="pump-rate-row">
+                当前水量下对应加药泵流量
+                <span class="pump-rate-value">{{ result.equivalent_pump_rate_lpm.toFixed(2) }}</span> dm³/min
               </div>
             </div>
             <div class="recommend-meta">
               <div class="meta-row">
-                <span class="meta-label">该剂量下预测出水浊度</span>
+                <span class="meta-label">该指标下预测出水浊度</span>
                 <span>{{ result.predicted_effluent_turbidity.toFixed(3) }} NTU</span>
               </div>
               <div class="meta-row">
@@ -291,6 +308,18 @@ function formatTime(value?: string) {
 
 .recommend-unit {
   color: var(--wq-text-secondary);
+}
+
+.pump-rate-row {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--wq-text-secondary);
+}
+
+.pump-rate-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--wq-cyan);
 }
 
 .meta-row {

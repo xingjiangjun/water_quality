@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import PageHeader from '@/components/common/PageHeader.vue'
 import { fetchDatasetSchema } from '@/api/datasets'
 import type { TableSchema } from '@/types/dataset'
 
@@ -21,11 +20,6 @@ onMounted(async () => {
 
 <template>
   <div>
-    <PageHeader
-      title="字段与数据集"
-      description="当前项目处于数据采集规划阶段，本页定义需要建设的数据表、字段及训练集构造方式。"
-    />
-
     <div class="glass-card is-static schema-card" v-loading="loading">
       <el-tabs v-model="activeTab">
         <el-tab-pane
@@ -36,6 +30,9 @@ onMounted(async () => {
         >
           <div class="table-head">
             <span class="table-title">{{ table.title }}</span>
+            <el-tag size="small" effect="dark" :type="table.status === 'real' ? 'success' : 'info'">
+              {{ table.status === 'real' ? '已有真实数据' : '规划中' }}
+            </el-tag>
             <el-tag size="small" effect="plain" type="info">{{ table.fields.length }} 个字段</el-tag>
           </div>
           <p class="table-purpose">{{ table.purpose }}</p>

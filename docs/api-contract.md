@@ -13,26 +13,29 @@
 { "status": "ok", "service": "water-quality-platform-api", "version": "0.1.0" }
 ```
 
+## 投药量单位口径
+
+- 加药泵流量 `pac_pump_rate`：dm³/min（现场 pac2 口径）
+- 加药指标：kg/kt（每千吨水 PAC 质量，数值上等于 mg/L）
+- 换算：`kg/kt = 泵流量(L/min) × 60 × 浓度(kg/L) × 1000 ÷ 流量(m³/h)`，浓度默认 0.294 kg/L
+
 ## POST /predictions/effluent-turbidity
 
-请求：
+请求（投药输入为泵流量口径）：
 
 ```json
 {
   "sample_time": "2026-01-01T01:00:00",
-  "raw_turbidity": 18.5,
-  "raw_temperature": 16.2,
-  "raw_ph": 7.4,
-  "flow_rate": 1200.0,
-  "coagulant_dosage": 22.0,
-  "conductivity": 310.0,
-  "alkalinity": 85.0,
-  "coagulant_type": "PAC",
-  "coagulant_concentration": 10.0
+  "raw_turbidity": 6.5,
+  "raw_temperature": 27.0,
+  "raw_ph": 7.9,
+  "flow_rate": 1626.0,
+  "pac_pump_rate": 4.5,
+  "coagulant_concentration": 0.294
 }
 ```
 
-校验：`raw_turbidity >= 0`，`0 <= raw_ph <= 14`，`0 <= raw_temperature <= 40`，`flow_rate >= 0`，`coagulant_dosage >= 0`。
+校验：`raw_turbidity >= 0`，`0 <= raw_ph <= 14`，`0 <= raw_temperature <= 40`，`flow_rate > 0`，`pac_pump_rate >= 0`。
 
 响应：
 
@@ -40,12 +43,12 @@
 {
   "sample_time": "2026-01-01T01:00:00",
   "target_time": "2026-01-01T01:48:00",
-  "predicted_effluent_turbidity": 0.467,
-  "uncertainty_range": [0.383, 0.583],
+  "predicted_effluent_turbidity": 0.387,
+  "equivalent_dosage_kg_per_kt": 48.82,
+  "uncertainty_range": [0.317, 0.484],
   "risk_level": "low",
   "model_name": "tabular_turbidity_mock_v1",
   "explanation_items": [
-    { "feature": "raw_turbidity", "effect": "原水浊度处于常规范围，对出水影响有限" },
     { "feature": "coagulant_dosage", "effect": "投药量增加，预测出水浊度下降" }
   ],
   "warnings": []
@@ -54,20 +57,21 @@
 
 ## POST /dosage/recommendation
 
-请求：
+搜索范围与输出均为加药指标口径（kg/kt），即水厂「加药指标」的动态化版本。请求：
 
 ```json
 {
   "sample_time": "2026-01-01T01:00:00",
-  "raw_turbidity": 18.5,
-  "raw_temperature": 16.2,
-  "raw_ph": 7.4,
-  "flow_rate": 1200.0,
+  "raw_turbidity": 6.5,
+  "raw_temperature": 27.0,
+  "raw_ph": 7.9,
+  "flow_rate": 1626.0,
   "target_effluent_turbidity": 0.5,
   "min_dosage": 5.0,
   "max_dosage": 60.0,
   "dosage_step": 1.0,
-  "safety_margin": 0.05
+  "safety_margin": 0.05,
+  "coagulant_concentration": 0.294
 }
 ```
 
@@ -79,14 +83,15 @@
 {
   "sample_time": "2026-01-01T01:00:00",
   "target_time": "2026-01-01T01:48:00",
-  "recommended_dosage": 23.0,
-  "predicted_effluent_turbidity": 0.432,
+  "recommended_dosage": 43.0,
+  "equivalent_pump_rate_lpm": 3.96,
+  "predicted_effluent_turbidity": 0.449,
   "target_effluent_turbidity": 0.5,
   "safety_margin": 0.05,
   "risk_level": "low",
   "candidate_curve": [
-    { "dosage": 22.0, "predicted_effluent_turbidity": 0.51 },
-    { "dosage": 23.0, "predicted_effluent_turbidity": 0.432 }
+    { "dosage": 42.0, "predicted_effluent_turbidity": 0.47 },
+    { "dosage": 43.0, "predicted_effluent_turbidity": 0.449 }
   ],
   "model_name": "dosage_optimizer_mock_v1",
   "message": "推荐结果仅用于辅助决策，需结合现场工况和运行人员经验，不直接控制投药设备。"
@@ -120,12 +125,27 @@
 
 ## GET /datasets/schema
 
-返回 8 张规划数据表定义：`sensor_raw`、`floc_image_raw`、`operation_event_log`、`water_quality_lab_check`、`floc_image_features`、`train_tabular_forward`、`train_image_forward`、`train_multimodal`。
+返回数据表定义，分两类（`status` 字段区分）：
+
+- `real`（已有真实数据）：`chemical_raw`、`water_quality_raw`、`flow_raw`、`temperature_daily`、`dosing_index`、`merged_sensor`、`train_tabular_forward`
+- `planned`（规划中）：`operation_event_log`、`water_quality_lab_check`、`floc_image_raw`、`train_multimodal`
 
 ## GET /datasets/mock/sensor-records
 
-查询参数：`limit`（1~500，默认 96）、`start_time`、`end_time`。返回确定性生成的 mock 传感器时序数据。
+查询参数：`limit`（1~500，默认 96）、`start_time`、`end_time`。
+
+优先返回数据流水线输出的真实合并数据（`storage/processed/merged_sensor.csv`，由 `scripts/build_dataset.py` 生成），响应中 `data_source = "real"`；流水线未运行时回退到确定性 mock（`data_source = "mock"`）。`predicted_effluent_turbidity` 列由当前激活的浊度模型回填，供预测/实际对比。
 
 ## GET /models/status
 
-返回 mock 模型注册表（model_name / model_type / status / version / last_updated / input_schema / output_schema / notes）。
+返回模型注册表，每个条目含 task / task_title / is_active / selectable 等字段，按任务分组管理。
+
+## PUT /models/active
+
+切换某任务当前使用的模型：
+
+```json
+{ "task": "turbidity_prediction", "model_name": "tabular_turbidity_mock_v1" }
+```
+
+返回更新后的完整注册表。激活选择持久化在 `backend/storage/model_selection.json`。

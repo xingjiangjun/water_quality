@@ -6,6 +6,13 @@ __pycache__/
 backend/storage/uploads/*
 !backend/storage/uploads/.gitkeep
 backend/storage/*.db
+backend/storage/processed/
+backend/storage/model_selection.json
+backend/storage/raw_uploads/
+backend/storage/file_registry.json
+
+# 水厂原始数据（不入库）
+data_samples/
 
 # Node
 node_modules/

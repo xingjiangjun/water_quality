@@ -12,12 +12,14 @@ import type { SensorRecord } from '@/types/dataset'
 
 const router = useRouter()
 const records = ref<SensorRecord[]>([])
+const dataSource = ref('mock')
 const loading = ref(true)
 
 onMounted(async () => {
   try {
     const data = await fetchMockSensorRecords(144)
     records.value = data.records
+    dataSource.value = data.data_source
   } finally {
     loading.value = false
   }
@@ -49,12 +51,19 @@ const featureCards = [
 
 const stats = computed(() => {
   const count = records.value.length
-  const abnormal = records.value.filter((r) => r.device_status !== '正常').length
+  // 浊度/流量为 0 的点视为仪表异常或停产时段
+  const abnormal = records.value.filter((r) => r.effluent_turbidity <= 0 || r.flow_rate <= 100).length
   return [
-    { label: '今日记录数', value: count > 0 ? count * 3 : '--', unit: '条', hint: '在线仪表 5 分钟采集', accent: '#22d3ee' },
-    { label: '图片数量', value: count > 0 ? Math.round(count * 2.4) : '--', unit: '张', hint: '矾花相机定时采集', accent: '#4ade80' },
-    { label: '异常事件数', value: abnormal, unit: '起', hint: '近 12 小时设备/工况异常', accent: '#f97316' },
-    { label: '模型状态', value: 'Mock', unit: '', hint: '4 个占位模型运行中', accent: '#a78bfa' }
+    { label: '展示记录数', value: count || '--', unit: '条', hint: '分钟级合并数据（1 条/分钟）', accent: '#22d3ee' },
+    {
+      label: '数据源',
+      value: dataSource.value === 'real' ? '真实' : '模拟',
+      unit: '',
+      hint: dataSource.value === 'real' ? '流水线处理后的水厂导出数据' : '尚未运行数据流水线',
+      accent: '#4ade80'
+    },
+    { label: '异常数据点', value: abnormal, unit: '个', hint: '零值/低流量等可疑时段', accent: '#f97316' },
+    { label: '模型状态', value: 'Mock', unit: '', hint: '占位模型运行中，待真实模型替换', accent: '#a78bfa' }
   ]
 })
 
@@ -64,7 +73,7 @@ const trendOption = computed<EChartsOption>(() => {
     backgroundColor: 'transparent',
     tooltip: { trigger: 'axis' },
     legend: {
-      data: ['原水浊度', '投药量', '预测出水浊度', '实际出水浊度'],
+      data: ['原水浊度', '投药指标', '预测出水浊度', '实际出水浊度'],
       textStyle: { color: '#8da6c9' },
       top: 0
     },
@@ -78,16 +87,16 @@ const trendOption = computed<EChartsOption>(() => {
     yAxis: [
       {
         type: 'value',
-        name: '浊度 NTU / 投药 mg/L',
+        name: '浊度 NTU',
         nameTextStyle: { color: '#8da6c9' },
         axisLabel: { color: '#8da6c9' },
         splitLine: { lineStyle: { color: 'rgba(64,158,255,0.1)' } }
       },
       {
         type: 'value',
-        name: '出水浊度 NTU',
-        nameTextStyle: { color: '#8da6c9' },
-        axisLabel: { color: '#8da6c9' },
+        name: '投药指标 kg/kt',
+        nameTextStyle: { color: '#a78bfa' },
+        axisLabel: { color: '#a78bfa' },
         splitLine: { show: false }
       }
     ],
@@ -111,11 +120,12 @@ const trendOption = computed<EChartsOption>(() => {
         }
       },
       {
-        name: '投药量',
+        name: '投药指标',
         type: 'line',
         smooth: true,
         showSymbol: false,
-        data: records.value.map((r) => r.coagulant_dosage),
+        yAxisIndex: 1,
+        data: records.value.map((r) => r.coagulant_dosage_kg_per_kt),
         lineStyle: { width: 2, color: '#a78bfa' },
         itemStyle: { color: '#a78bfa' }
       },
@@ -124,7 +134,6 @@ const trendOption = computed<EChartsOption>(() => {
         type: 'line',
         smooth: true,
         showSymbol: false,
-        yAxisIndex: 1,
         data: records.value.map((r) => r.predicted_effluent_turbidity),
         lineStyle: { width: 2, type: 'dashed', color: '#22d3ee' },
         itemStyle: { color: '#22d3ee' }
@@ -134,7 +143,6 @@ const trendOption = computed<EChartsOption>(() => {
         type: 'line',
         smooth: true,
         showSymbol: false,
-        yAxisIndex: 1,
         data: records.value.map((r) => r.effluent_turbidity),
         lineStyle: { width: 2, color: '#4ade80' },
         itemStyle: { color: '#4ade80' }
@@ -182,7 +190,9 @@ const trendOption = computed<EChartsOption>(() => {
     </div>
 
     <div class="glass-card is-static trend-card" v-loading="loading">
-      <h3 class="card-title">近 12 小时运行趋势（mock 数据）</h3>
+      <h3 class="card-title">
+        运行趋势（{{ dataSource === 'real' ? '真实数据 · 最近 144 分钟' : 'mock 数据' }}）
+      </h3>
       <BaseChart :option="trendOption" height="360px" />
     </div>
   </div>

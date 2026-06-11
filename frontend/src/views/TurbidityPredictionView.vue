@@ -13,15 +13,12 @@ const predictionStore = usePredictionStore()
 
 const form = reactive({
   sample_time: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
-  raw_turbidity: 18.5,
-  raw_temperature: 16.2,
-  raw_ph: 7.4,
-  flow_rate: 1200,
-  coagulant_dosage: 22,
-  conductivity: null as number | null,
-  alkalinity: null as number | null,
-  coagulant_type: 'PAC',
-  coagulant_concentration: null as number | null
+  raw_turbidity: 6.5,
+  raw_temperature: 27,
+  raw_ph: 7.9,
+  flow_rate: 1626,
+  pac_pump_rate: 4.5,
+  coagulant_concentration: 0.294
 })
 
 const loading = ref(false)
@@ -115,35 +112,29 @@ function formatTime(value?: string) {
                 <template #suffix>m³/h</template>
               </el-input-number>
             </el-form-item>
-            <el-form-item label="投药量" required>
-              <el-input-number v-model="form.coagulant_dosage" :min="0" :max="200" :step="0.5" style="width: 100%">
-                <template #suffix>mg/L</template>
+            <el-form-item label="加药泵流量" required>
+              <el-input-number v-model="form.pac_pump_rate" :min="0" :max="20" :step="0.1" style="width: 100%">
+                <template #suffix>dm³/min</template>
               </el-input-number>
             </el-form-item>
-
-            <el-divider content-position="left">可选参数</el-divider>
-            <el-form-item label="电导率">
-              <el-input-number v-model="form.conductivity" :min="0" style="width: 100%">
-                <template #suffix>μS/cm</template>
+            <el-form-item label="PAC 药液浓度">
+              <el-input-number
+                v-model="form.coagulant_concentration"
+                :min="0.01"
+                :max="2"
+                :step="0.001"
+                :precision="3"
+                style="width: 100%"
+              >
+                <template #suffix>kg/L</template>
               </el-input-number>
             </el-form-item>
-            <el-form-item label="碱度">
-              <el-input-number v-model="form.alkalinity" :min="0" style="width: 100%">
-                <template #suffix>mg/L</template>
-              </el-input-number>
-            </el-form-item>
-            <el-form-item label="混凝剂类型">
-              <el-select v-model="form.coagulant_type" style="width: 100%">
-                <el-option label="PAC（聚合氯化铝）" value="PAC" />
-                <el-option label="PFS（聚合硫酸铁）" value="PFS" />
-                <el-option label="硫酸铝" value="ALUM" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="配制浓度">
-              <el-input-number v-model="form.coagulant_concentration" :min="0" :max="100" style="width: 100%">
-                <template #suffix>%</template>
-              </el-input-number>
-            </el-form-item>
+            <el-alert
+              type="info"
+              :closable="false"
+              title="泵流量为 pac2 口径；后台按 泵流量 × 浓度 ÷ 水量 折算为投药指标 kg/kt 进入模型。"
+              class="form-hint"
+            />
 
             <el-button type="primary" size="large" :loading="loading" style="width: 100%" @click="submit">
               开始预测
@@ -166,6 +157,10 @@ function formatTime(value?: string) {
                 <div class="meta-row">
                   <span class="meta-label">目标时刻 t + 48 min</span>
                   <span class="meta-value highlight">{{ formatTime(result.target_time) }}</span>
+                </div>
+                <div class="meta-row">
+                  <span class="meta-label">折算投药指标</span>
+                  <span class="meta-value">{{ result.equivalent_dosage_kg_per_kt.toFixed(1) }} kg/kt</span>
                 </div>
                 <div class="meta-row">
                   <span class="meta-label">不确定区间</span>
@@ -220,6 +215,10 @@ function formatTime(value?: string) {
 <style scoped>
 .form-card {
   padding: 20px 22px;
+}
+
+.form-hint {
+  margin-bottom: 16px;
 }
 
 .result-area {

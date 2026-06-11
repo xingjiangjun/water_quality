@@ -1,12 +1,14 @@
-"""数据集定义与 mock 传感器数据。
+"""数据集定义与传感器数据服务。
 
-schema 定义对应数据采集规划阶段需要建设的数据表；
-mock 传感器记录使用确定性正弦扰动生成，供前端表格与趋势图演示。
+传感器数据优先读取流水线输出（storage/processed/merged_sensor.csv，
+由 scripts/build_dataset.py 生成）；不存在时回退到确定性 mock 数据。
 """
 
+import csv
 import math
 import random
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from app.schemas.dataset import (
     DatasetSchemaResponse,
@@ -15,170 +17,257 @@ from app.schemas.dataset import (
     TableField,
     TableSchema,
 )
+from app.services.mock_models import turbidity_model
 
 _F = TableField
+
+PROCESSED_SENSOR_PATH = Path("storage/processed/merged_sensor.csv")
+
+# 进程内缓存，避免每次请求重读 CSV
+_real_records_cache: list[SensorRecord] | None = None
+_real_records_mtime: float | None = None
 
 
 def get_dataset_schema() -> DatasetSchemaResponse:
     tables = [
         TableSchema(
-            table_name="sensor_raw",
-            title="在线传感器原始数据",
-            purpose="记录原水、投药与出水在线监测时序数据，是正向预测模型的主数据源。",
+            table_name="chemical_raw",
+            title="投药表（chemical）",
+            purpose="加药系统分钟级数据。pac2 为西池 PAC 泵流量，t 时刻投药对应 t + 48 min 出水浊度。",
+            status="real",
             fields=[
-                _F(name="timestamp", type="datetime", description="采集时间"),
+                _F(name="create_date_time", type="datetime", description="采集时间（1 分钟级）"),
+                _F(name="pac2", type="float", unit="dm³/min", description="西池 PAC 加药泵流量（关注列）"),
+                _F(name="pac1", type="float", unit="dm³/min", description="东池 PAC 加药泵流量"),
+                _F(name="pam1 / pam2", type="float", description="东/西池 PAM 投加"),
+                _F(name="cqczd2", type="float", unit="NTU", description="西澄清池出水浊度（当前时刻关联浊度）"),
+                _F(name="cqczd1", type="float", unit="NTU", description="东澄清池出水浊度"),
+                _F(name="wncnd1 / wncnd2", type="float", description="东/西污泥浓度计"),
+                _F(name="wnhlll1 / wnhlll2", type="float", description="东/西污泥流量计"),
+                _F(name="wncyw1 / wncyw2", type="float", description="东/西污泥池液位"),
+                _F(name="wnchlb1 / wnchlb2", type="float", description="东/西回流比设定值"),
+            ],
+        ),
+        TableSchema(
+            table_name="water_quality_raw",
+            title="水质表（water_quality）",
+            purpose="各工艺点水质分钟级数据。「二期西出水浊度」为滞后对齐的预测标签来源。",
+            status="real",
+            fields=[
+                _F(name="时间", type="datetime", description="采集时间（1 分钟级）"),
+                _F(name="原水浊度", type="float", unit="NTU", description="进厂原水浊度"),
+                _F(name="原水温度", type="float", unit="℃", description="在线温度计（当前损坏恒为 0，由日级水温表替代）"),
+                _F(name="原水PH", type="float", description="原水 pH"),
+                _F(name="二期西出水浊度", type="float", unit="NTU", description="预测标签：t 时刻投药对应 t + 48 min 的该值"),
+                _F(name="二期东出水浊度", type="float", unit="NTU", description="东池出水浊度"),
+                _F(name="一期东/西出水浊度", type="float", unit="NTU", description="一期出水浊度"),
+                _F(name="二期炭/砂出水浊度", type="float", unit="NTU", description="深度处理工艺点浊度"),
+                _F(name="出厂水浊度 / 余氯", type="float", description="出厂水指标"),
+            ],
+        ),
+        TableSchema(
+            table_name="flow_raw",
+            title="流量表（flow）",
+            purpose="各工艺点流量分钟级数据。「二期西池进水流量」用于投药指标换算与负荷特征。",
+            status="real",
+            fields=[
+                _F(name="时间", type="datetime", description="采集时间（1 分钟级）"),
+                _F(name="二期西池进水流量", type="float", unit="m³/h", description="关注流量（投药换算分母）"),
+                _F(name="二期东池进水流量", type="float", unit="m³/h", description="东池进水流量"),
+                _F(name="原水流量(DN1400) / 黄河水流量", type="float", unit="m³/h", description="进厂原水流量"),
+                _F(name="东/西出水流量", type="float", unit="m³/h", description="出水流量"),
+                _F(name="清水池液位 / 澄清池液位", type="float", description="液位类测点"),
+            ],
+        ),
+        TableSchema(
+            table_name="temperature_daily",
+            title="水温表（temperature）",
+            purpose="日级水温（每天 1 次人工记录），宽表格式（月份-日期对），用于补齐损坏的在线温度。",
+            status="real",
+            fields=[
+                _F(name="日期", type="date", description="记录日期"),
+                _F(name="水温", type="float", unit="℃", description="当日水温"),
+            ],
+        ),
+        TableSchema(
+            table_name="dosing_index",
+            title="加药指标表",
+            purpose="分时段 PAC 投加指标设定记录（即调药事件记录）。推荐功能的最终输出即动态化的该指标。",
+            status="real",
+            fields=[
+                _F(name="日期", type="string", description="指标生效时段，如 4.25-7.18"),
+                _F(name="PAC", type="float", unit="kg/kt", description="每千吨水 PAC 投加质量（数值等于 mg/L）"),
+                _F(name="PAM", type="float", unit="kg/kt", description="每千吨水 PAM 投加质量（基本恒定 0.15）"),
+            ],
+        ),
+        TableSchema(
+            table_name="merged_sensor",
+            title="分钟级合并表（流水线输出）",
+            purpose="chemical / water_quality / flow 按分钟栅格取交集合并，补日级水温与当期加药指标，并折算投药浓度。",
+            status="real",
+            fields=[
+                _F(name="timestamp", type="datetime", description="分钟级时间戳"),
                 _F(name="raw_turbidity", type="float", unit="NTU", description="原水浊度"),
-                _F(name="raw_temperature", type="float", unit="℃", description="原水温度"),
+                _F(name="raw_temperature", type="float", unit="℃", description="日级水温"),
                 _F(name="raw_ph", type="float", description="原水 pH"),
-                _F(name="flow_rate", type="float", unit="m³/h", description="处理水量"),
-                _F(name="coagulant_dosage", type="float", unit="mg/L", description="混凝剂投加量"),
-                _F(name="effluent_turbidity", type="float", unit="NTU", description="沉后/出水浊度"),
-                _F(name="conductivity", type="float", unit="μS/cm", description="电导率"),
+                _F(name="flow_rate", type="float", unit="m³/h", description="二期西池进水流量"),
+                _F(name="pac_pump_rate", type="float", unit="dm³/min", description="pac2 加药泵流量"),
+                _F(name="coagulant_dosage_kg_per_kt", type="float", unit="kg/kt", description="折算投药指标 = pac2×60×浓度×1000/流量"),
+                _F(name="clarifier_turbidity", type="float", unit="NTU", description="西澄清池出水浊度 cqczd2"),
+                _F(name="effluent_turbidity", type="float", unit="NTU", description="二期西出水浊度"),
+                _F(name="dosing_index_kg_per_kt", type="float", unit="kg/kt", description="当期加药指标设定值"),
+            ],
+        ),
+        TableSchema(
+            table_name="train_tabular_forward",
+            title="表格正向预测训练集（流水线输出）",
+            purpose="t 时刻特征 → t + 48 min 二期西出水浊度标签，滞后对齐后的可训练样本。",
+            status="real",
+            fields=[
+                _F(name="sample_time", type="datetime", description="特征时刻 t"),
+                _F(name="target_time", type="datetime", description="标签时刻 t + 48 min"),
+                _F(name="raw_turbidity / raw_temperature / raw_ph", type="float", description="t 时刻水质特征"),
+                _F(name="flow_rate", type="float", unit="m³/h", description="t 时刻流量"),
+                _F(name="pac_pump_rate", type="float", unit="dm³/min", description="t 时刻泵流量"),
+                _F(name="coagulant_dosage_kg_per_kt", type="float", unit="kg/kt", description="t 时刻折算投药指标"),
+                _F(name="clarifier_turbidity", type="float", unit="NTU", description="t 时刻澄清池出水浊度"),
+                _F(name="dosing_index_kg_per_kt", type="float", unit="kg/kt", description="当期设定指标"),
+                _F(name="target_effluent_turbidity", type="float", unit="NTU", description="标签：t + 48 min 二期西出水浊度"),
+            ],
+        ),
+        TableSchema(
+            table_name="operation_event_log",
+            title="运行操作事件日志（规划中）",
+            purpose="调药/冲洗/检修/异常事件记录，用于训练数据清洗。目前仅有加药指标变化记录，其余待向水厂收集。",
+            status="planned",
+            fields=[
+                _F(name="event_time", type="datetime", description="事件发生时间"),
+                _F(name="event_type", type="string", description="事件类型（调药/冲洗/检修/异常等）"),
+                _F(name="event_description", type="string", description="事件描述"),
+                _F(name="operator_action", type="string", description="操作内容"),
+                _F(name="affected_device", type="string", description="受影响设备"),
+                _F(name="operator", type="string", description="操作人员"),
+            ],
+        ),
+        TableSchema(
+            table_name="water_quality_lab_check",
+            title="化验室人工检测数据（规划中）",
+            purpose="人工化验数据用于在线仪表校核，待确认水厂可否提供。",
+            status="planned",
+            fields=[
+                _F(name="sample_time", type="datetime", description="采样时间"),
+                _F(name="lab_turbidity", type="float", unit="NTU", description="化验浊度"),
+                _F(name="lab_ph", type="float", description="化验 pH"),
                 _F(name="alkalinity", type="float", unit="mg/L", description="碱度"),
-                _F(name="color", type="float", unit="度", description="色度"),
-                _F(name="cod_mn", type="float", unit="mg/L", description="高锰酸盐指数"),
-                _F(name="toc", type="float", unit="mg/L", description="总有机碳"),
-                _F(name="uv254", type="float", unit="1/cm", description="UV254 吸光度"),
-                _F(name="coagulant_type", type="string", description="混凝剂类型"),
-                _F(name="coagulant_concentration", type="float", unit="%", description="混凝剂配制浓度"),
-                _F(name="aid_dosage", type="float", unit="mg/L", description="助凝剂投加量"),
-                _F(name="device_status", type="string", description="设备/仪表状态"),
                 _F(name="remark", type="string", description="备注"),
             ],
         ),
         TableSchema(
             table_name="floc_image_raw",
-            title="矾花图像原始记录",
-            purpose="记录絮凝池矾花图像采集元数据，图像文件存储于文件系统，路径入库。",
+            title="矾花图像原始记录（规划中）",
+            purpose="矾花图像元数据，2025-09 起相机已安装，历史图像可用性待确认。",
+            status="planned",
             fields=[
                 _F(name="image_id", type="string", description="图像唯一标识"),
-                _F(name="image_time", type="datetime", description="图像采集时间（约为投药时刻 t + 24 min）"),
-                _F(name="image_path", type="string", description="图像文件存储路径"),
-                _F(name="camera_id", type="string", description="相机编号"),
-                _F(name="camera_position", type="string", description="相机安装位置"),
-                _F(name="process_position", type="string", description="对应工艺段位置"),
-                _F(name="width", type="int", unit="px", description="图像宽度"),
-                _F(name="height", type="int", unit="px", description="图像高度"),
-                _F(name="exposure", type="float", description="曝光参数"),
-                _F(name="white_balance", type="string", description="白平衡设置"),
-                _F(name="light_status", type="string", description="补光灯状态"),
-                _F(name="quality_label", type="string", description="人工/自动图像质量标注"),
-                _F(name="remark", type="string", description="备注"),
-            ],
-        ),
-        TableSchema(
-            table_name="operation_event_log",
-            title="运行操作事件日志",
-            purpose="记录人工调整、设备切换、异常处理等事件，用于训练数据清洗与异常工况剔除。",
-            fields=[
-                _F(name="event_time", type="datetime", description="事件发生时间"),
-                _F(name="event_type", type="string", description="事件类型（调药/冲洗/检修/异常等）"),
-                _F(name="event_description", type="string", description="事件描述"),
-                _F(name="operator_action", type="string", description="运行人员操作内容"),
-                _F(name="affected_device", type="string", description="受影响设备"),
-                _F(name="affected_process", type="string", description="受影响工艺段"),
-                _F(name="operator", type="string", description="操作人员"),
-                _F(name="remark", type="string", description="备注"),
-            ],
-        ),
-        TableSchema(
-            table_name="water_quality_lab_check",
-            title="化验室人工检测数据",
-            purpose="人工化验数据用于在线仪表校核与模型标签质量评估。",
-            fields=[
-                _F(name="sample_time", type="datetime", description="采样时间"),
-                _F(name="lab_turbidity", type="float", unit="NTU", description="化验浊度"),
-                _F(name="lab_ph", type="float", description="化验 pH"),
-                _F(name="lab_temperature", type="float", unit="℃", description="化验水温"),
-                _F(name="alkalinity", type="float", unit="mg/L", description="碱度"),
-                _F(name="conductivity", type="float", unit="μS/cm", description="电导率"),
-                _F(name="cod_mn", type="float", unit="mg/L", description="高锰酸盐指数"),
-                _F(name="toc", type="float", unit="mg/L", description="总有机碳"),
-                _F(name="uv254", type="float", unit="1/cm", description="UV254 吸光度"),
-                _F(name="color", type="float", unit="度", description="色度"),
-                _F(name="algae_count", type="float", unit="个/L", description="藻类计数"),
-                _F(name="remark", type="string", description="备注"),
-            ],
-        ),
-        TableSchema(
-            table_name="floc_image_features",
-            title="矾花图像特征表",
-            purpose="由图像特征提取流水线生成的结构化特征，供下游模型训练使用。",
-            fields=[
-                _F(name="image_id", type="string", description="图像唯一标识"),
-                _F(name="image_time", type="datetime", description="图像采集时间"),
-                _F(name="floc_count", type="int", description="矾花数量"),
-                _F(name="mean_area", type="float", unit="px²", description="平均面积"),
-                _F(name="median_area", type="float", unit="px²", description="面积中位数"),
-                _F(name="p90_area", type="float", unit="px²", description="面积 90 分位数"),
-                _F(name="p95_area", type="float", unit="px²", description="面积 95 分位数"),
-                _F(name="mean_diameter", type="float", unit="px", description="平均等效直径"),
-                _F(name="circularity_mean", type="float", description="平均圆形度"),
-                _F(name="edge_density", type="float", description="边缘密度"),
-                _F(name="texture_entropy", type="float", description="纹理熵"),
-                _F(name="texture_contrast", type="float", description="纹理对比度"),
-                _F(name="brightness_mean", type="float", description="亮度均值"),
-                _F(name="brightness_std", type="float", description="亮度标准差"),
-                _F(name="blur_score", type="float", description="模糊度评分"),
-                _F(name="overexposure_score", type="float", description="过曝评分"),
-                _F(name="quality_score", type="float", description="图像质量综合评分"),
-                _F(name="embedding_001 ... embedding_512", type="float[]", description="深度模型图像嵌入向量（512 维）"),
-            ],
-        ),
-        TableSchema(
-            table_name="train_tabular_forward",
-            title="表格正向预测训练集",
-            purpose="t 时刻水质参数 + 投药量 → t + 48 min 出水浊度。",
-            fields=[
-                _F(name="sample_time", type="datetime", description="基准时刻 t"),
-                _F(name="target_time", type="datetime", description="标签时刻 t + 48 min"),
-                _F(name="raw_turbidity_t", type="float", unit="NTU", description="t 时刻原水浊度"),
-                _F(name="raw_temperature_t", type="float", unit="℃", description="t 时刻原水温度"),
-                _F(name="raw_ph_t", type="float", description="t 时刻原水 pH"),
-                _F(name="flow_rate_t", type="float", unit="m³/h", description="t 时刻处理水量"),
-                _F(name="coagulant_dosage_t", type="float", unit="mg/L", description="t 时刻投药量"),
-                _F(name="rolling_features", type="json", description="滑窗统计特征（均值/趋势等）"),
-                _F(name="target_effluent_turbidity", type="float", unit="NTU", description="t + 48 min 出水浊度标签"),
-            ],
-        ),
-        TableSchema(
-            table_name="train_image_forward",
-            title="图像正向预测训练集",
-            purpose="τ 时刻矾花图像 → τ + 24 min 出水浊度。",
-            fields=[
-                _F(name="image_id", type="string", description="图像唯一标识"),
-                _F(name="image_time", type="datetime", description="图像时刻 τ"),
-                _F(name="target_time", type="datetime", description="标签时刻 τ + 24 min"),
-                _F(name="image_path", type="string", description="图像文件路径"),
-                _F(name="image_features", type="json", description="图像结构化特征"),
-                _F(name="target_effluent_turbidity", type="float", unit="NTU", description="τ + 24 min 出水浊度标签"),
+                _F(name="image_time", type="datetime", description="采集时间（约为投药时刻 t + 24 min）"),
+                _F(name="image_path", type="string", description="文件路径"),
+                _F(name="camera_id / camera_position", type="string", description="相机信息"),
+                _F(name="quality_label", type="string", description="质量标注"),
             ],
         ),
         TableSchema(
             table_name="train_multimodal",
-            title="多模态融合训练集",
-            purpose="t 时刻水质 + 投药 + t + 24 min 矾花图像 → t + 48 min 出水浊度。",
+            title="多模态融合训练集（规划中）",
+            purpose="t 时刻水质投药 + t + 24 min 矾花图像 → t + 48 min 出水浊度，依赖图像数据落地。",
+            status="planned",
             fields=[
-                _F(name="base_time", type="datetime", description="基准时刻 t"),
-                _F(name="image_time", type="datetime", description="图像时刻 t + 24 min"),
-                _F(name="target_time", type="datetime", description="标签时刻 t + 48 min"),
-                _F(name="sensor_features_at_base_time", type="json", description="t 时刻水质特征"),
-                _F(name="dosage_features_at_base_time", type="json", description="t 时刻投药特征"),
-                _F(name="image_id", type="string", description="图像唯一标识"),
-                _F(name="image_features", type="json", description="图像特征"),
-                _F(name="target_effluent_turbidity", type="float", unit="NTU", description="t + 48 min 出水浊度标签"),
+                _F(name="base_time / image_time / target_time", type="datetime", description="t / t+24 / t+48"),
+                _F(name="sensor_features_at_base_time", type="json", description="t 时刻水质投药特征"),
+                _F(name="image_id / image_features", type="json", description="图像特征"),
+                _F(name="target_effluent_turbidity", type="float", unit="NTU", description="标签"),
             ],
         ),
     ]
     return DatasetSchemaResponse(tables=tables)
 
 
-def get_mock_sensor_records(
+def _load_real_records() -> list[SensorRecord] | None:
+    """读取流水线输出的真实合并数据（带 mtime 缓存），并用当前模型回填预测列。"""
+    global _real_records_cache, _real_records_mtime
+    if not PROCESSED_SENSOR_PATH.exists():
+        return None
+    mtime = PROCESSED_SENSOR_PATH.stat().st_mtime
+    if _real_records_cache is not None and _real_records_mtime == mtime:
+        return _real_records_cache
+
+    records: list[SensorRecord] = []
+    with PROCESSED_SENSOR_PATH.open() as f:
+        for row in csv.DictReader(f):
+            try:
+                def fval(key: str) -> float | None:
+                    value = row.get(key, "")
+                    return float(value) if value not in ("", None) else None
+
+                dosage = fval("coagulant_dosage_kg_per_kt") or 0.0
+                raw_turbidity = fval("raw_turbidity") or 0.0
+                temperature = fval("raw_temperature")
+                ph = fval("raw_ph") or 7.0
+                flow = fval("flow_rate") or 0.0
+                # 用当前浊度模型回填预测值，便于看板对比预测/实际
+                prediction = turbidity_model.predict_effluent_turbidity(
+                    raw_turbidity=raw_turbidity,
+                    raw_temperature=temperature if temperature is not None else 20.0,
+                    raw_ph=ph,
+                    flow_rate=flow,
+                    coagulant_dosage=dosage,
+                )["predicted_effluent_turbidity"]
+                records.append(
+                    SensorRecord(
+                        timestamp=datetime.fromisoformat(row["timestamp"]),
+                        raw_turbidity=raw_turbidity,
+                        raw_temperature=temperature,
+                        raw_ph=round(ph, 2),
+                        flow_rate=flow,
+                        pac_pump_rate=fval("pac_pump_rate") or 0.0,
+                        coagulant_dosage_kg_per_kt=dosage,
+                        clarifier_turbidity=fval("clarifier_turbidity"),
+                        effluent_turbidity=fval("effluent_turbidity") or 0.0,
+                        predicted_effluent_turbidity=prediction,
+                        dosing_index_kg_per_kt=fval("dosing_index_kg_per_kt"),
+                        data_source="real",
+                    )
+                )
+            except (ValueError, KeyError):
+                continue
+    _real_records_cache = records
+    _real_records_mtime = mtime
+    return records
+
+
+def get_sensor_records(
     limit: int = 96,
     start_time: datetime | None = None,
     end_time: datetime | None = None,
 ) -> SensorRecordsResponse:
-    """生成确定性的 mock 传感器时序数据（5 分钟一条，倒序截止到 end_time）。"""
+    real = _load_real_records()
+    if real:
+        filtered = [
+            r
+            for r in real
+            if (start_time is None or r.timestamp >= start_time)
+            and (end_time is None or r.timestamp <= end_time)
+        ]
+        selected = filtered[-max(1, min(limit, 500)):]
+        return SensorRecordsResponse(total=len(selected), data_source="real", records=selected)
+    return _generate_mock_records(limit=limit, start_time=start_time, end_time=end_time)
+
+
+def _generate_mock_records(
+    limit: int = 96,
+    start_time: datetime | None = None,
+    end_time: datetime | None = None,
+) -> SensorRecordsResponse:
+    """确定性 mock 数据（无流水线输出时的回退），字段与真实合并表一致。"""
     end = end_time or datetime.now().replace(second=0, microsecond=0)
     limit = max(1, min(limit, 500))
     records: list[SensorRecord] = []
@@ -187,33 +276,29 @@ def get_mock_sensor_records(
         ts = end - timedelta(minutes=5 * (limit - 1 - i))
         if start_time is not None and ts < start_time:
             continue
-        # 以时间戳作随机种子，保证同一时刻数据稳定可复现
         rng = random.Random(int(ts.timestamp()) // 300)
         day_phase = (ts.hour * 60 + ts.minute) / 1440.0 * 2 * math.pi
 
-        raw_turbidity = 15.0 + 6.0 * math.sin(day_phase) + rng.uniform(-1.5, 1.5)
-        raw_temperature = 17.0 + 2.5 * math.sin(day_phase - 1.0) + rng.uniform(-0.3, 0.3)
-        raw_ph = 7.3 + 0.15 * math.sin(day_phase * 2) + rng.uniform(-0.05, 0.05)
-        flow_rate = 1200.0 + 180.0 * math.sin(day_phase - 0.5) + rng.uniform(-30, 30)
-        coagulant_dosage = 14.0 + raw_turbidity * 0.45 + rng.uniform(-0.8, 0.8)
+        raw_turbidity = 8.0 + 4.0 * math.sin(day_phase) + rng.uniform(-1.0, 1.0)
+        flow_rate = 1600.0 + 300.0 * math.sin(day_phase - 0.5) + rng.uniform(-50, 50)
+        pac_pump_rate = 3.6 + 0.8 * math.sin(day_phase) + rng.uniform(-0.2, 0.2)
+        dosage = pac_pump_rate * 60 * 0.294 * 1000 / flow_rate
         effluent = max(0.12, 0.30 + raw_turbidity * 0.012 + rng.uniform(-0.05, 0.05))
-        predicted = max(0.10, effluent + rng.uniform(-0.06, 0.06))
 
         records.append(
             SensorRecord(
                 timestamp=ts,
                 raw_turbidity=round(raw_turbidity, 2),
-                raw_temperature=round(raw_temperature, 1),
-                raw_ph=round(raw_ph, 2),
+                raw_temperature=round(20.0 + 6.0 * math.sin(day_phase - 1.5), 1),
+                raw_ph=round(7.9 + 0.1 * math.sin(day_phase * 2) + rng.uniform(-0.03, 0.03), 2),
                 flow_rate=round(flow_rate, 1),
-                coagulant_dosage=round(coagulant_dosage, 2),
+                pac_pump_rate=round(pac_pump_rate, 2),
+                coagulant_dosage_kg_per_kt=round(dosage, 2),
+                clarifier_turbidity=round(max(0.08, effluent - 0.25 + rng.uniform(-0.03, 0.03)), 3),
                 effluent_turbidity=round(effluent, 3),
-                predicted_effluent_turbidity=round(predicted, 3),
-                conductivity=round(305.0 + rng.uniform(-12, 12), 1),
-                alkalinity=round(84.0 + rng.uniform(-5, 5), 1),
-                coagulant_type="PAC",
-                device_status="正常" if rng.random() > 0.03 else "校验中",
-                remark=None,
+                predicted_effluent_turbidity=round(max(0.10, effluent + rng.uniform(-0.06, 0.06)), 3),
+                dosing_index_kg_per_kt=35.0,
+                data_source="mock",
             )
         )
-    return SensorRecordsResponse(total=len(records), records=records)
+    return SensorRecordsResponse(total=len(records), data_source="mock", records=records)

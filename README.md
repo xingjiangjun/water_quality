@@ -56,6 +56,34 @@ cd backend
 .venv/bin/python -m pytest app/tests -q
 ```
 
+## 数据流水线（真实数据接入）
+
+**方式一（推荐）**：打开网页「数据中心 → 数据处理」标签页，拖拽上传 xlsx、
+配置参数后点击「运行数据清洗流水线」，页面展示运行日志与统计并可直接下载产物 CSV。
+
+**方式二（命令行）**：将 xlsx 放入根目录 `data_samples/` 后执行：
+
+```bash
+cd backend
+.venv/bin/python scripts/build_dataset.py   # 可选 --lag-minutes --concentration --year
+```
+
+文件名需包含类别关键字（`chemical` / `water_quality` / `flow` / `temperature` / `加药指标`），
+**每类可放多个文件**（如按月导出的多张表），自动纵向合并、按分钟去重；
+网页上传的文件存于 `backend/storage/raw_uploads/`，与 `data_samples/` 一同参与处理。
+清洗规则：零值剔除、低流量（&lt;100 m³/h）剔除、浊度连续 30 分钟不变的卡值剔除。
+
+输出两个文件：
+
+| 文件 | 用途 |
+| --- | --- |
+| `backend/storage/processed/train_tabular_forward.csv` | **训练数据**：t 时刻特征 + t + 48 min 二期西出水浊度标签 |
+| `backend/storage/processed/merged_sensor.csv` | 分钟级合并表，后端自动读取并在看板/数据管理页展示 |
+
+处理逻辑：三张分钟级表取交集时段合并 → 补日级水温与当期加药指标 →
+投药折算（kg/kt = pac2 × 60 × 浓度 ÷ 流量 × 1000，浓度默认 0.294 kg/L）→ t + 48 min 滞后对齐。
+跑完后重启（或直接刷新）后端即可在页面上看到新数据。
+
 ## 主要页面
 
 | 路由 | 页面 | 说明 |

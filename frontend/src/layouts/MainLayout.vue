@@ -8,7 +8,6 @@ import {
   MagicStick,
   PictureRounded,
   Files,
-  Grid,
   Cpu,
   Setting
 } from '@element-plus/icons-vue'
@@ -33,8 +32,7 @@ const menuItems = [
   { index: '/prediction/turbidity', title: '出水浊度预测', icon: TrendCharts },
   { index: '/recommendation/dosage', title: '加药量推荐', icon: MagicStick },
   { index: '/assessment/floc-image', title: '矾花图像评估', icon: PictureRounded },
-  { index: '/data/management', title: '数据管理', icon: Files },
-  { index: '/data/schema', title: '字段与数据集', icon: Grid },
+  { index: '/data', title: '数据中心', icon: Files },
   { index: '/model/status', title: '模型状态', icon: Cpu },
   { index: '/settings', title: '系统设置', icon: Setting }
 ]

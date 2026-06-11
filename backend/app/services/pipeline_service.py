@@ -1,0 +1,492 @@
+"""数据清洗流水线服务。
+
+将水厂导出的多类 xlsx 解析、清洗、合并并做 t + 48 min 滞后对齐，
+输出分钟级合并表与训练表。供 API（数据中心页面）与 CLI 脚本共用。
+
+文件来源（同时扫描，均可增删）：
+- data_samples/            手动放置的原始导出文件
+- storage/raw_uploads/     网页上传的文件
+
+清洗规则（仅作用于训练表，合并表保留原貌供浏览）：
+- 零值剔除：原水浊度/出水浊度/pH 非正值，或流量低于阈值（停产/仪表断信号）
+- 卡值剔除：浊度连续 N 分钟完全不变（仪表死值）
+"""
+
+import glob
+import hashlib
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable
+
+import pandas as pd
+
+from app.core.constants import EFFLUENT_LAG_MINUTES
+from app.core.units import DEFAULT_PAC_CONCENTRATION_KG_PER_L, pump_rate_to_kg_per_kt
+
+MANUAL_DATA_DIR = Path("../data_samples")
+UPLOAD_DATA_DIR = Path("storage/raw_uploads")
+PROCESSED_DIR = Path("storage/processed")
+FILE_REGISTRY_PATH = Path("storage/file_registry.json")
+LAST_RUN_PATH = Path("storage/processed/last_run.json")
+
+CATEGORY_KEYWORDS = {
+    "chemical": "投药表（pac2 泵流量、澄清池浊度）",
+    "water_quality": "水质表（原水浊度/pH、二期西出水浊度）",
+    "flow": "流量表（二期西池进水流量）",
+    "temperature": "水温表（日级）",
+    "加药指标": "加药指标表（分时段 PAC 设定 kg/kt）",
+}
+
+# 卡值判定：浊度连续多少分钟完全不变视为仪表死值
+STUCK_WINDOW_MINUTES = 30
+# 折算指标统计时的最低有效流量
+LOW_FLOW_THRESHOLD_M3H = 100.0
+
+# 默认区间清洗规则（页面可调整、可开关；零值剔除为内置默认不受此影响）。
+# 后续扩展位：突变点/极值点规则将以同样方式追加到 cleaning 配置中。
+DEFAULT_RANGE_RULES: list[dict[str, Any]] = [
+    {"field": "raw_turbidity", "label": "原水浊度", "unit": "NTU", "min": 0.8, "max": 20.0, "enabled": True},
+    {"field": "raw_ph", "label": "原水 pH", "unit": "", "min": 6.0, "max": 9.0, "enabled": True},
+    {"field": "raw_temperature", "label": "水温（日级）", "unit": "℃", "min": 0.0, "max": 40.0, "enabled": True},
+    {"field": "flow_rate", "label": "进水流量", "unit": "m³/h", "min": 100.0, "max": 3000.0, "enabled": True},
+    {"field": "pac_pump_rate", "label": "加药泵流量", "unit": "dm³/min", "min": 0.0, "max": 10.0, "enabled": True},
+    {"field": "effluent_turbidity", "label": "出水浊度", "unit": "NTU", "min": 0.01, "max": 3.0, "enabled": True},
+]
+
+
+# ---------- 单表解析 ----------
+
+def detect_category(filename: str) -> str | None:
+    for keyword in CATEGORY_KEYWORDS:
+        if keyword in filename:
+            return keyword
+    return None
+
+
+def _floor_minute(series: pd.Series) -> pd.Series:
+    return pd.to_datetime(series, errors="coerce").dt.floor("min")
+
+
+def load_chemical(path: str) -> pd.DataFrame:
+    df = pd.read_excel(path, sheet_name=0)
+    df = df.rename(columns={"create_date_time": "timestamp"})
+    df["timestamp"] = _floor_minute(df["timestamp"])
+    out = df[["timestamp", "pac2", "cqczd2"]].dropna(subset=["timestamp"])
+    out = out.rename(columns={"pac2": "pac_pump_rate", "cqczd2": "clarifier_turbidity"})
+    return out.groupby("timestamp", as_index=False).mean()
+
+
+def load_water_quality(path: str) -> pd.DataFrame:
+    # 前 3 行为标题/查询信息；列位置：1=时间 2=原水浊度 4=原水PH 9=二期西出水浊度
+    df = pd.read_excel(path, skiprows=3, header=None)
+    out = pd.DataFrame(
+        {
+            "timestamp": _floor_minute(df[1]),
+            "raw_turbidity": pd.to_numeric(df[2], errors="coerce"),
+            "raw_ph": pd.to_numeric(df[4], errors="coerce"),
+            "effluent_turbidity": pd.to_numeric(df[9], errors="coerce"),
+        }
+    ).dropna(subset=["timestamp"])
+    return out.groupby("timestamp", as_index=False).mean()
+
+
+def load_flow(path: str) -> pd.DataFrame:
+    # 列位置：1=时间 7=二期西池进水流量
+    df = pd.read_excel(path, skiprows=3, header=None)
+    out = pd.DataFrame(
+        {
+            "timestamp": _floor_minute(df[1]),
+            "flow_rate": pd.to_numeric(df[7], errors="coerce"),
+        }
+    ).dropna(subset=["timestamp"])
+    return out.groupby("timestamp", as_index=False).mean()
+
+
+def load_temperature(path: str) -> pd.DataFrame:
+    # 宽表：奇数列为日期、偶数列为温度
+    raw = pd.read_excel(path, sheet_name=0, header=None)
+    records: list[dict] = []
+    for col in range(0, raw.shape[1], 2):
+        if col + 1 >= raw.shape[1]:
+            break
+        dates = pd.to_datetime(raw[col], errors="coerce")
+        temps = pd.to_numeric(raw[col + 1], errors="coerce")
+        for d, t in zip(dates, temps):
+            if pd.notna(d) and pd.notna(t):
+                records.append({"date": d.normalize(), "raw_temperature": float(t)})
+    return pd.DataFrame(records).drop_duplicates(subset=["date"])
+
+
+def load_dosing_index(path: str, year: int) -> pd.DataFrame:
+    """解析「4.25-7.18」式时段 → [start, end) 区间表。"""
+    df = pd.read_excel(path)
+    rows: list[dict] = []
+    for _, row in df.iterrows():
+        period = str(row.iloc[0]).strip()
+        if "-" not in period:
+            continue
+        start_str, end_str = period.split("-", 1)
+
+        def parse_md(text: str) -> datetime | None:
+            text = text.strip()
+            if not text:
+                return None
+            month, day = text.split(".")
+            return datetime(year, int(month), int(day))
+
+        rows.append(
+            {
+                "start": parse_md(start_str),
+                "end": parse_md(end_str) if end_str.strip() else None,
+                "dosing_index_kg_per_kt": float(row.iloc[1]),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+LOADERS: dict[str, Callable[[str], pd.DataFrame]] = {
+    "chemical": load_chemical,
+    "water_quality": load_water_quality,
+    "flow": load_flow,
+    "temperature": load_temperature,
+}
+
+
+# ---------- 文件管理 ----------
+
+def _file_id(path: str) -> str:
+    return hashlib.md5(path.encode()).hexdigest()[:12]
+
+
+def _scan_files() -> list[dict[str, Any]]:
+    files: list[dict[str, Any]] = []
+    for base, source in [(MANUAL_DATA_DIR, "manual"), (UPLOAD_DATA_DIR, "upload")]:
+        if not base.exists():
+            continue
+        for path in sorted(glob.glob(str(base / "*.xlsx"))):
+            name = os.path.basename(path)
+            files.append(
+                {
+                    "file_id": _file_id(path),
+                    "name": name,
+                    "path": path,
+                    "source": source,
+                    "category": detect_category(name),
+                    "size_bytes": os.path.getsize(path),
+                    "mtime": os.path.getmtime(path),
+                }
+            )
+    return files
+
+
+def _load_registry() -> dict[str, Any]:
+    if FILE_REGISTRY_PATH.exists():
+        try:
+            return json.loads(FILE_REGISTRY_PATH.read_text())
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {}
+
+
+def _save_registry(registry: dict[str, Any]) -> None:
+    FILE_REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    FILE_REGISTRY_PATH.write_text(json.dumps(registry, ensure_ascii=False, indent=2, default=str))
+
+
+def _parse_file_meta(entry: dict[str, Any]) -> dict[str, Any]:
+    """解析文件得到行数/时间范围（带 mtime 缓存，避免每次列表都重读 xlsx）。"""
+    registry = _load_registry()
+    cached = registry.get(entry["path"])
+    if cached and cached.get("mtime") == entry["mtime"]:
+        return cached
+
+    meta: dict[str, Any] = {"mtime": entry["mtime"], "rows": None, "start": None, "end": None, "parse_error": None}
+    try:
+        category = entry["category"]
+        if category in LOADERS:
+            df = LOADERS[category](entry["path"])
+            meta["rows"] = int(len(df))
+            time_col = "timestamp" if "timestamp" in df.columns else "date"
+            meta["start"] = str(df[time_col].min())
+            meta["end"] = str(df[time_col].max())
+        elif category == "加药指标":
+            df = load_dosing_index(entry["path"], year=2025)
+            meta["rows"] = int(len(df))
+    except Exception as exc:  # noqa: BLE001 解析失败不阻塞列表
+        meta["parse_error"] = str(exc)[:200]
+    registry[entry["path"]] = meta
+    _save_registry(registry)
+    return meta
+
+
+def list_files() -> list[dict[str, Any]]:
+    result = []
+    for entry in _scan_files():
+        meta = _parse_file_meta(entry)
+        result.append(
+            {
+                "file_id": entry["file_id"],
+                "name": entry["name"],
+                "source": entry["source"],
+                "category": entry["category"],
+                "category_title": CATEGORY_KEYWORDS.get(entry["category"] or "", "未识别类别"),
+                "size_bytes": entry["size_bytes"],
+                "rows": meta.get("rows"),
+                "start": meta.get("start"),
+                "end": meta.get("end"),
+                "parse_error": meta.get("parse_error"),
+            }
+        )
+    return result
+
+
+def save_uploaded_file(filename: str, content: bytes) -> dict[str, Any]:
+    category = detect_category(filename)
+    if category is None:
+        raise ValueError(
+            "无法从文件名识别数据类别，请在文件名中包含："
+            + " / ".join(CATEGORY_KEYWORDS)
+        )
+    UPLOAD_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    path = UPLOAD_DATA_DIR / filename
+    path.write_bytes(content)
+    entry = {
+        "file_id": _file_id(str(path)),
+        "name": filename,
+        "path": str(path),
+        "source": "upload",
+        "category": category,
+        "size_bytes": len(content),
+        "mtime": os.path.getmtime(path),
+    }
+    meta = _parse_file_meta(entry)
+    return {**entry, **meta, "category_title": CATEGORY_KEYWORDS[category]}
+
+
+def delete_file(file_id: str) -> str:
+    for entry in _scan_files():
+        if entry["file_id"] == file_id:
+            os.remove(entry["path"])
+            registry = _load_registry()
+            registry.pop(entry["path"], None)
+            _save_registry(registry)
+            return entry["name"]
+    raise FileNotFoundError("文件不存在或已被删除")
+
+
+# ---------- 清洗规则 ----------
+
+def apply_cleaning(
+    df: pd.DataFrame,
+    range_rules: list[dict[str, Any]] | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """清洗规则：内置零值剔除 + 可配置区间剔除 + 卡值剔除。
+
+    返回清洗后数据与剔除统计（零值数、各字段区间外数、卡值数）。
+    """
+    rules = range_rules if range_rules is not None else DEFAULT_RANGE_RULES
+    total_before = len(df)
+
+    # 1) 内置零值剔除（始终生效）
+    zero_mask = (
+        (df["raw_turbidity"] <= 0)
+        | (df["effluent_turbidity"] <= 0)
+        | (df["raw_ph"] <= 0)
+    )
+    removed_mask = zero_mask.copy()
+    stats: dict[str, Any] = {"zero_removed": int(zero_mask.sum())}
+
+    # 2) 可配置区间剔除（NaN 不参与比较，不会因缺失水温而误删）
+    range_removed: dict[str, int] = {}
+    for rule in rules:
+        field = rule.get("field")
+        if not rule.get("enabled", True) or field not in df.columns:
+            continue
+        mask = pd.Series(False, index=df.index)
+        if rule.get("min") is not None:
+            mask |= df[field] < rule["min"]
+        if rule.get("max") is not None:
+            mask |= df[field] > rule["max"]
+        range_removed[field] = int((mask & ~removed_mask).sum())
+        removed_mask |= mask
+    stats["range_removed"] = range_removed
+
+    # 3) 卡值：浊度在滑窗内完全不变（滚动极差为 0）
+    stuck_mask = pd.Series(False, index=df.index)
+    for col in ["raw_turbidity", "effluent_turbidity"]:
+        rolling_range = (
+            df[col].rolling(STUCK_WINDOW_MINUTES, min_periods=STUCK_WINDOW_MINUTES).max()
+            - df[col].rolling(STUCK_WINDOW_MINUTES, min_periods=STUCK_WINDOW_MINUTES).min()
+        )
+        stuck_mask |= rolling_range == 0
+    stats["stuck_removed"] = int((stuck_mask & ~removed_mask).sum())
+    removed_mask |= stuck_mask
+
+    cleaned = df[~removed_mask].reset_index(drop=True)
+    stats["total_removed"] = total_before - len(cleaned)
+    return cleaned, stats
+
+
+# ---------- 流水线主流程 ----------
+
+def run_pipeline(
+    lag_minutes: int = EFFLUENT_LAG_MINUTES,
+    concentration: float = DEFAULT_PAC_CONCENTRATION_KG_PER_L,
+    year: int = 2025,
+    range_rules: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    steps: list[dict[str, str]] = []
+
+    def step(title: str, detail: str) -> None:
+        steps.append({"title": title, "detail": detail})
+
+    files = list_files()
+    by_category: dict[str, list[dict]] = {}
+    for f in files:
+        if f["category"] and not f["parse_error"]:
+            by_category.setdefault(f["category"], []).append(f)
+
+    missing = [k for k in ["chemical", "water_quality", "flow", "temperature", "加药指标"] if k not in by_category]
+    if missing:
+        raise ValueError("缺少以下类别的数据文件：" + "、".join(missing))
+
+    def load_category(category: str) -> pd.DataFrame:
+        frames = []
+        for f in by_category[category]:
+            path = next(e["path"] for e in _scan_files() if e["file_id"] == f["file_id"])
+            if category == "加药指标":
+                frames.append(load_dosing_index(path, year=year))
+            else:
+                frames.append(LOADERS[category](path))
+        merged = pd.concat(frames, ignore_index=True)
+        if category == "temperature":
+            return merged.drop_duplicates(subset=["date"])
+        if category == "加药指标":
+            return merged
+        return merged.groupby("timestamp", as_index=False).mean().sort_values("timestamp")
+
+    chemical = load_category("chemical")
+    wq = load_category("water_quality")
+    flow = load_category("flow")
+    temperature = load_category("temperature")
+    dosing_index = load_category("加药指标")
+    step(
+        "读取原始表",
+        f"chemical {len(chemical)} 行 / water_quality {len(wq)} 行 / flow {len(flow)} 行 / "
+        f"水温 {len(temperature)} 天 / 加药指标 {len(dosing_index)} 个时段",
+    )
+
+    merged = chemical.merge(wq, on="timestamp", how="inner").merge(flow, on="timestamp", how="inner")
+    merged = merged.sort_values("timestamp").reset_index(drop=True)
+    if merged.empty:
+        raise ValueError("三张分钟级表没有重叠时段，无法合并，请检查数据时间范围")
+    step("分钟栅格交集合并", f"{merged['timestamp'].min()} ~ {merged['timestamp'].max()}，共 {len(merged)} 行")
+
+    merged["date"] = merged["timestamp"].dt.normalize()
+    merged = merged.merge(temperature, on="date", how="left").drop(columns=["date"])
+    merged["dosing_index_kg_per_kt"] = None
+    for _, row in dosing_index.iterrows():
+        mask = merged["timestamp"] >= row["start"]
+        if pd.notna(row["end"]) and row["end"] is not None:
+            mask &= merged["timestamp"] < row["end"]
+        merged.loc[mask, "dosing_index_kg_per_kt"] = row["dosing_index_kg_per_kt"]
+
+    merged["coagulant_dosage_kg_per_kt"] = [
+        round(pump_rate_to_kg_per_kt(p, concentration, f), 2)
+        for p, f in zip(merged["pac_pump_rate"], merged["flow_rate"])
+    ]
+    valid = merged[merged["flow_rate"] > LOW_FLOW_THRESHOLD_M3H]
+    dosage_stats = {
+        "dosage_mean": round(float(valid["coagulant_dosage_kg_per_kt"].mean()), 1),
+        "dosage_p10": round(float(valid["coagulant_dosage_kg_per_kt"].quantile(0.1)), 1),
+        "dosage_p90": round(float(valid["coagulant_dosage_kg_per_kt"].quantile(0.9)), 1),
+    }
+    step(
+        "投药指标换算",
+        f"kg/kt = pac2 × 60 × {concentration} ÷ 流量 × 1000；"
+        f"均值 {dosage_stats['dosage_mean']}，P10~P90：{dosage_stats['dosage_p10']} ~ {dosage_stats['dosage_p90']}",
+    )
+
+    cleaned, cleaning_stats = apply_cleaning(merged, range_rules)
+    rules_used = range_rules if range_rules is not None else DEFAULT_RANGE_RULES
+    enabled_rules = [r for r in rules_used if r.get("enabled", True)]
+    range_total = sum(cleaning_stats["range_removed"].values())
+    range_detail = "、".join(
+        f"{r.get('label', r['field'])} {cleaning_stats['range_removed'].get(r['field'], 0)}"
+        for r in enabled_rules
+        if cleaning_stats["range_removed"].get(r["field"], 0) > 0
+    ) or "无"
+    step(
+        "数据清洗",
+        f"剔除 {cleaning_stats['total_removed']} 行：零值 {cleaning_stats['zero_removed']}、"
+        f"区间外 {range_total}（{range_detail}）、卡值 {cleaning_stats['stuck_removed']}；"
+        f"启用 {len(enabled_rules)} 条区间规则，剩余 {len(cleaned)} 行",
+    )
+
+    label = wq[["timestamp", "effluent_turbidity"]].copy()
+    label["sample_time"] = label["timestamp"] - pd.Timedelta(minutes=lag_minutes)
+    label = label.rename(columns={"timestamp": "target_time", "effluent_turbidity": "target_effluent_turbidity"})
+    train = cleaned.rename(columns={"timestamp": "sample_time"}).merge(label, on="sample_time", how="inner")
+    train = train[
+        [
+            "sample_time",
+            "target_time",
+            "raw_turbidity",
+            "raw_temperature",
+            "raw_ph",
+            "flow_rate",
+            "pac_pump_rate",
+            "coagulant_dosage_kg_per_kt",
+            "clarifier_turbidity",
+            "dosing_index_kg_per_kt",
+            "target_effluent_turbidity",
+        ]
+    ].dropna(subset=["target_effluent_turbidity"])
+    train = train[train["target_effluent_turbidity"] > 0]
+    step("滞后对齐", f"t + {lag_minutes} min 标签对齐，训练样本 {len(train)} 行")
+
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    merged_path = PROCESSED_DIR / "merged_sensor.csv"
+    train_path = PROCESSED_DIR / "train_tabular_forward.csv"
+    merged.to_csv(merged_path, index=False)
+    train.to_csv(train_path, index=False)
+    step("输出文件", f"{merged_path.name}（{len(merged)} 行）/ {train_path.name}（{len(train)} 行）")
+
+    report = {
+        "run_time": datetime.now().isoformat(timespec="seconds"),
+        "params": {
+            "lag_minutes": lag_minutes,
+            "concentration": concentration,
+            "year": year,
+            "range_rules": rules_used,
+        },
+        "steps": steps,
+        "stats": {
+            "merged_rows": int(len(merged)),
+            "merged_start": str(merged["timestamp"].min()),
+            "merged_end": str(merged["timestamp"].max()),
+            "train_rows": int(len(train)),
+            "cleaning": cleaning_stats,
+            **dosage_stats,
+        },
+        "files_used": [
+            {"name": f["name"], "category": f["category"], "rows": f["rows"]}
+            for fs in by_category.values()
+            for f in fs
+        ],
+        "outputs": {"merged": str(merged_path), "train": str(train_path)},
+    }
+    LAST_RUN_PATH.parent.mkdir(parents=True, exist_ok=True)
+    LAST_RUN_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    return report
+
+
+def get_last_run() -> dict[str, Any] | None:
+    if LAST_RUN_PATH.exists():
+        try:
+            return json.loads(LAST_RUN_PATH.read_text())
+        except (json.JSONDecodeError, OSError):
+            return None
+    return None
