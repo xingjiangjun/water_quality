@@ -1,51 +1,287 @@
 <script setup lang="ts">
-/** 矾花图像数据处理（预留）：流程框架已定，等图像数据落地后接入后端实现。 */
+/** 图像数据处理：视频抽帧已启用；质量筛查/特征提取/对齐为后续环节。 */
+import { computed, onMounted, reactive, ref } from 'vue'
+import dayjs from 'dayjs'
+import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
+import { Delete, Picture, Scissor, UploadFilled } from '@element-plus/icons-vue'
+import { deleteVideo, extractFrames, frameUrl, listFrames, listVideos, uploadVideo } from '@/api/videos'
+import type { FrameInfo, VideoInfo } from '@/types/video'
+
 const stages = [
-  { title: '图像包上传', desc: '按日期/相机批量上传矾花图像（zip 或目录）', icon: '📦' },
-  { title: '质量筛查', desc: '模糊、过曝、补光异常自动检测，剔除不可用图像', icon: '🔍' },
-  { title: '特征提取', desc: '矾花数量、面积分布、纹理、深度模型 embedding', icon: '🧮' },
-  { title: '滞后对齐', desc: '图像时刻 τ 对齐 τ + 24 min 出水浊度标签', icon: '⏱' },
-  { title: '输出训练表', desc: '生成 train_image_forward 图像训练集', icon: '📤' }
+  { title: '视频抽帧', desc: '按间隔抽帧并分配绝对时间戳', icon: '🎞', enabled: true },
+  { title: '质量筛查', desc: '模糊、过曝、补光异常剔除', icon: '🔍', enabled: false },
+  { title: '特征提取', desc: '矾花数量/面积/纹理/embedding', icon: '🧮', enabled: false },
+  { title: '滞后对齐', desc: 'τ 对齐 τ + 24 min 出水浊度', icon: '⏱', enabled: false },
+  { title: '输出训练表', desc: '生成 train_image_forward', icon: '📤', enabled: false }
 ]
+
+const videos = ref<VideoInfo[]>([])
+const loading = ref(true)
+const uploading = ref(false)
+const extracting = ref('')
+
+const selectedVideo = ref<VideoInfo | null>(null)
+const frames = ref<FrameInfo[]>([])
+const framesLoading = ref(false)
+
+const extractDialog = ref(false)
+const extractForm = reactive({
+  video: null as VideoInfo | null,
+  start_time: '',
+  interval_seconds: 60,
+  camera_id: 'CAM-01'
+})
+
+onMounted(refresh)
+
+async function refresh() {
+  loading.value = true
+  try {
+    videos.value = await listVideos()
+  } finally {
+    loading.value = false
+  }
+}
+
+async function handleUpload(options: UploadRequestOptions) {
+  uploading.value = true
+  try {
+    const info = await uploadVideo(options.file)
+    ElMessage.success(`视频已上传：${info.name}`)
+    await refresh()
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  } finally {
+    uploading.value = false
+  }
+}
+
+function openExtract(video: VideoInfo) {
+  extractForm.video = video
+  extractForm.start_time = video.start_time ?? video.guessed_start_time ?? dayjs().format('YYYY-MM-DDTHH:mm:ss')
+  extractForm.interval_seconds = video.interval_seconds ?? 60
+  extractForm.camera_id = video.camera_id ?? 'CAM-01'
+  extractDialog.value = true
+}
+
+async function runExtract() {
+  const video = extractForm.video
+  if (!video || !extractForm.start_time) {
+    ElMessage.warning('请先确认视频起始时间')
+    return
+  }
+  extracting.value = video.video_id
+  extractDialog.value = false
+  try {
+    const result = await extractFrames(video.video_id, {
+      start_time: extractForm.start_time,
+      interval_seconds: extractForm.interval_seconds,
+      camera_id: extractForm.camera_id
+    })
+    ElMessage.success(`抽帧完成：${result.frame_count} 帧`)
+    await refresh()
+    const updated = videos.value.find((v) => v.video_id === video.video_id)
+    if (updated) await showFrames(updated)
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  } finally {
+    extracting.value = ''
+  }
+}
+
+async function showFrames(video: VideoInfo) {
+  selectedVideo.value = video
+  framesLoading.value = true
+  try {
+    frames.value = await listFrames(video.video_id)
+  } finally {
+    framesLoading.value = false
+  }
+}
+
+async function handleDelete(video: VideoInfo) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除视频「${video.name}」及其全部 ${video.frame_count} 张抽帧？`,
+      '删除确认',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    await deleteVideo(video.video_id)
+    ElMessage.success('已删除')
+    if (selectedVideo.value?.video_id === video.video_id) {
+      selectedVideo.value = null
+      frames.value = []
+    }
+    await refresh()
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  }
+}
+
+const previewList = computed(() =>
+  selectedVideo.value ? frames.value.map((f) => frameUrl(f.video_id, f.file_name)) : []
+)
+
+function formatDuration(seconds: number) {
+  return `${Math.round(seconds / 60)} 分钟`
+}
+
+function formatSize(bytes: number) {
+  return bytes > 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`
+}
 </script>
 
 <template>
   <div>
-    <el-alert
-      type="info"
-      :closable="false"
-      show-icon
-      title="矾花图像处理流水线尚未启用：相机自 2025-09 已安装，等历史图像数据确认可用后，此模块将按以下流程实现。"
-      class="reserve-alert"
-    />
-
     <div class="stage-grid">
-      <div v-for="(stage, index) in stages" :key="stage.title" class="glass-card stage-card">
+      <div
+        v-for="(stage, index) in stages"
+        :key="stage.title"
+        class="glass-card stage-card"
+        :class="{ 'is-enabled': stage.enabled }"
+      >
         <div class="stage-index">{{ index + 1 }}</div>
+        <el-tag v-if="stage.enabled" type="success" size="small" effect="dark" class="stage-state">已启用</el-tag>
+        <el-tag v-else type="info" size="small" effect="plain" class="stage-state">待启用</el-tag>
         <div class="stage-icon">{{ stage.icon }}</div>
         <div class="stage-title">{{ stage.title }}</div>
         <div class="stage-desc">{{ stage.desc }}</div>
       </div>
     </div>
 
-    <div class="glass-card is-static upload-placeholder">
-      <el-upload drag disabled action="#" class="disabled-upload">
-        <div class="placeholder-text">
-          <div class="placeholder-title">图像批量上传（待启用）</div>
-          <div class="placeholder-sub">
-            后端接口已预留：POST /api/v1/pipeline/floc-images
-          </div>
+    <div class="glass-card is-static section-card" v-loading="loading">
+      <h3 class="card-title">矾花视频管理</h3>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="大视频（GB 级）建议直接拷贝到 backend/storage/floc_videos/ 目录，刷新后自动识别；文件名形如 video_20250908_222010 时起始时间自动解析。注意：相机画面时钟与文件名时间可能有约 1 分钟偏差，抽帧前可在对话框中修正起始时间。"
+        class="hint-alert"
+      />
+
+      <el-upload
+        drag
+        :show-file-list="false"
+        accept=".mp4,.avi,.mov,.mkv"
+        :http-request="handleUpload"
+        class="video-upload"
+      >
+        <el-icon class="upload-icon" :size="32"><UploadFilled /></el-icon>
+        <div class="el-upload__text">
+          {{ uploading ? '上传中…' : '拖拽视频到此处，或点击上传（小文件适用）' }}
         </div>
       </el-upload>
+
+      <el-table :data="videos" size="small" class="video-table">
+        <el-table-column prop="name" label="文件名" min-width="220" />
+        <el-table-column label="时长" width="90">
+          <template #default="{ row }">{{ formatDuration(row.duration_seconds) }}</template>
+        </el-table-column>
+        <el-table-column label="分辨率" width="110">
+          <template #default="{ row }">{{ row.width }}×{{ row.height }}</template>
+        </el-table-column>
+        <el-table-column label="大小" width="90">
+          <template #default="{ row }">{{ formatSize(row.size_bytes) }}</template>
+        </el-table-column>
+        <el-table-column label="起始时间" width="160">
+          <template #default="{ row }">
+            {{ row.start_time ?? row.guessed_start_time ?? '未知' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="已抽帧" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.frame_count > 0" type="success" size="small" effect="plain">
+              {{ row.frame_count }} 帧
+            </el-tag>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="210" fixed="right">
+          <template #default="{ row }">
+            <el-button
+              type="primary"
+              size="small"
+              :icon="Scissor"
+              :loading="extracting === row.video_id"
+              @click="openExtract(row)"
+            >
+              抽帧
+            </el-button>
+            <el-button
+              size="small"
+              :icon="Picture"
+              :disabled="row.frame_count === 0"
+              @click="showFrames(row)"
+            >
+              查看帧
+            </el-button>
+            <el-button type="danger" size="small" link :icon="Delete" @click="handleDelete(row)" />
+          </template>
+        </el-table-column>
+      </el-table>
     </div>
+
+    <div v-if="selectedVideo" class="glass-card is-static section-card" v-loading="framesLoading">
+      <h3 class="card-title">
+        抽帧预览：{{ selectedVideo.name }}
+        <span class="frame-meta">
+          共 {{ frames.length }} 帧 · 间隔 {{ selectedVideo.interval_seconds }} 秒 · 帧时刻 τ 对应 τ + 24 min 出水浊度
+        </span>
+      </h3>
+      <div class="frame-grid">
+        <div v-for="(frame, index) in frames" :key="frame.image_id" class="frame-item">
+          <el-image
+            :src="frameUrl(frame.video_id, frame.file_name)"
+            :preview-src-list="previewList"
+            :initial-index="index"
+            fit="cover"
+            lazy
+            class="frame-image"
+          />
+          <div class="frame-caption">{{ dayjs(frame.image_time).format('HH:mm:ss') }}</div>
+        </div>
+      </div>
+    </div>
+
+    <el-dialog v-model="extractDialog" title="视频抽帧" width="460px">
+      <el-form label-width="110px">
+        <el-form-item label="视频">
+          <span class="dialog-video-name">{{ extractForm.video?.name }}</span>
+        </el-form-item>
+        <el-form-item label="起始时间" required>
+          <el-date-picker
+            v-model="extractForm.start_time"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="抽帧间隔">
+          <el-input-number v-model="extractForm.interval_seconds" :min="1" :max="3600" style="width: 100%">
+            <template #suffix>秒</template>
+          </el-input-number>
+        </el-form-item>
+        <el-form-item label="相机编号">
+          <el-input v-model="extractForm.camera_id" />
+        </el-form-item>
+      </el-form>
+      <div class="dialog-hint">
+        每帧时间戳 = 起始时间 + 帧序号 × 间隔。如画面 OSD 时钟与文件名时间有偏差，请按画面时钟修正起始时间。
+        重新抽帧会覆盖该视频已有的帧。
+      </div>
+      <template #footer>
+        <el-button @click="extractDialog = false">取消</el-button>
+        <el-button type="primary" @click="runExtract">开始抽帧</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
-.reserve-alert {
-  margin-bottom: 18px;
-}
-
 .stage-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -57,7 +293,12 @@ const stages = [
   position: relative;
   padding: 18px 16px;
   text-align: center;
-  opacity: 0.85;
+  opacity: 0.75;
+}
+
+.stage-card.is-enabled {
+  opacity: 1;
+  border-color: rgba(74, 222, 128, 0.45);
 }
 
 .stage-index {
@@ -68,8 +309,15 @@ const stages = [
   color: var(--wq-text-secondary);
 }
 
+.stage-state {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+}
+
 .stage-icon {
   font-size: 26px;
+  margin-top: 8px;
 }
 
 .stage-title {
@@ -85,20 +333,71 @@ const stages = [
   line-height: 1.6;
 }
 
-.upload-placeholder {
+.section-card {
   padding: 18px 20px;
+  margin-bottom: 16px;
 }
 
-.placeholder-title {
-  font-size: 14px;
+.hint-alert {
+  margin-bottom: 14px;
+}
+
+.video-upload :deep(.el-upload-dragger) {
+  padding: 14px 0;
+}
+
+.upload-icon {
+  color: var(--wq-cyan);
+}
+
+.video-table {
+  margin-top: 14px;
+}
+
+.muted {
   color: var(--wq-text-secondary);
 }
 
-.placeholder-sub {
-  margin-top: 6px;
+.frame-meta {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--wq-text-secondary);
+  margin-left: 8px;
+}
+
+.frame-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.frame-item {
+  text-align: center;
+}
+
+.frame-image {
+  width: 100%;
+  aspect-ratio: 16/9;
+  border-radius: 8px;
+  border: 1px solid var(--wq-border);
+}
+
+.frame-caption {
+  margin-top: 4px;
   font-size: 11px;
   color: var(--wq-text-secondary);
   font-family: monospace;
+}
+
+.dialog-video-name {
+  font-family: monospace;
+  font-size: 13px;
+}
+
+.dialog-hint {
+  font-size: 11px;
+  color: var(--wq-text-secondary);
+  line-height: 1.7;
 }
 
 @media (max-width: 1100px) {

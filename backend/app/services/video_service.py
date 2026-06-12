@@ -1,0 +1,266 @@
+"""矾花视频管理与抽帧服务。
+
+图像数据处理流水线的第一环节：
+    视频上传 → ffmpeg 按固定间隔抽帧 → 每帧分配绝对时间戳（视频起始时间 + 帧偏移）
+
+帧时间戳是后续滞后对齐的基础：帧时刻 τ 对应 τ + 24 min 的出水浊度标签。
+视频与帧文件存于本地文件系统，元数据存 JSON 注册表（不入库，与图像二进制不入库的约定一致）。
+"""
+
+import json
+import re
+import shutil
+import subprocess
+import uuid
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, BinaryIO
+
+VIDEO_DIR = Path("storage/floc_videos")
+FRAMES_DIR = Path("storage/floc_frames")
+REGISTRY_PATH = VIDEO_DIR / "videos.json"
+
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
+FFMPEG_TIMEOUT_SECONDS = 900
+
+# 从文件名猜测视频起始时间，如 20250901_172000 / 2025-09-01 17-20-00
+_FILENAME_TIME_PATTERN = re.compile(
+    r"(20\d{2})[-_.年]?(\d{1,2})[-_.月]?(\d{1,2})[日]?[-_ T.]?(\d{2})[-_:.时]?(\d{2})[-_:.分]?(\d{2})?"
+)
+
+
+def _load_registry() -> dict[str, Any]:
+    if REGISTRY_PATH.exists():
+        try:
+            return json.loads(REGISTRY_PATH.read_text())
+        except (json.JSONDecodeError, OSError):
+            pass
+    return {}
+
+
+def _save_registry(registry: dict[str, Any]) -> None:
+    REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    REGISTRY_PATH.write_text(json.dumps(registry, ensure_ascii=False, indent=2))
+
+
+def _probe(path: Path) -> dict[str, Any]:
+    """用 ffprobe 读取视频时长/分辨率/帧率。"""
+    result = subprocess.run(
+        [
+            "ffprobe", "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width,height,avg_frame_rate",
+            "-show_entries", "format=duration",
+            "-of", "json", str(path),
+        ],
+        capture_output=True, text=True, timeout=60,
+    )
+    if result.returncode != 0:
+        raise ValueError(f"无法解析视频文件：{result.stderr[:200]}")
+    info = json.loads(result.stdout)
+    stream = (info.get("streams") or [{}])[0]
+    rate = stream.get("avg_frame_rate", "0/1")
+    try:
+        num, den = rate.split("/")
+        fps = round(float(num) / float(den), 2) if float(den) else 0.0
+    except (ValueError, ZeroDivisionError):
+        fps = 0.0
+    return {
+        "duration_seconds": round(float(info.get("format", {}).get("duration", 0.0)), 1),
+        "width": stream.get("width"),
+        "height": stream.get("height"),
+        "fps": fps,
+    }
+
+
+def guess_start_time(filename: str) -> str | None:
+    match = _FILENAME_TIME_PATTERN.search(filename)
+    if not match:
+        return None
+    year, month, day, hour, minute, second = match.groups()
+    try:
+        return datetime(
+            int(year), int(month), int(day), int(hour), int(minute), int(second or 0)
+        ).isoformat()
+    except ValueError:
+        return None
+
+
+def _register(path: Path, name: str, source: str) -> dict[str, Any]:
+    meta = _probe(path)
+    entry = {
+        "video_id": f"vid-{uuid.uuid4().hex[:10]}",
+        "name": name,
+        "path": str(path),
+        "source": source,  # manual: 手动拷入目录 / upload: 网页上传
+        "size_bytes": path.stat().st_size,
+        "uploaded_at": datetime.now().isoformat(timespec="seconds"),
+        "guessed_start_time": guess_start_time(name),
+        "frame_count": 0,
+        "start_time": None,
+        "interval_seconds": None,
+        "camera_id": None,
+        **meta,
+    }
+    registry = _load_registry()
+    registry[entry["video_id"]] = entry
+    _save_registry(registry)
+    return entry
+
+
+def save_video(filename: str, fileobj: BinaryIO) -> dict[str, Any]:
+    extension = Path(filename).suffix.lower()
+    if extension not in ALLOWED_VIDEO_EXTENSIONS:
+        raise ValueError("仅支持 mp4 / avi / mov / mkv 格式的视频文件")
+
+    VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    dest = VIDEO_DIR / filename
+    # 同名视频拒绝覆盖：防止误传覆盖大文件原片，需先在列表中删除旧视频
+    if dest.exists():
+        raise ValueError(f"同名视频已存在（{filename}），如需替换请先删除原视频再上传")
+    # 流式落盘，避免大视频占用内存
+    with dest.open("wb") as out:
+        shutil.copyfileobj(fileobj, out)
+    try:
+        return _register(dest, filename, source="upload")
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+
+
+def _scan_local_videos() -> None:
+    """扫描 floc_videos 目录，把手动拷入的视频自动注册（大文件推荐直接拷贝而非网页上传）。"""
+    if not VIDEO_DIR.exists():
+        return
+    registry = _load_registry()
+    known_paths = {entry["path"] for entry in registry.values()}
+    for path in sorted(VIDEO_DIR.iterdir()):
+        if path.suffix.lower() not in ALLOWED_VIDEO_EXTENSIONS or str(path) in known_paths:
+            continue
+        try:
+            _register(path, path.name, source="manual")
+        except Exception:  # noqa: BLE001 个别损坏文件不阻塞列表
+            continue
+    # 清理已被手动删除的文件的注册记录
+    registry = _load_registry()
+    stale = [vid for vid, entry in registry.items() if not Path(entry["path"]).exists()]
+    if stale:
+        for vid in stale:
+            registry.pop(vid)
+            shutil.rmtree(FRAMES_DIR / vid, ignore_errors=True)
+        _save_registry(registry)
+
+
+def list_videos() -> list[dict[str, Any]]:
+    _scan_local_videos()
+    return sorted(_load_registry().values(), key=lambda v: v["name"])
+
+
+def delete_video(video_id: str) -> str:
+    registry = _load_registry()
+    entry = registry.pop(video_id, None)
+    if entry is None:
+        raise FileNotFoundError("视频不存在或已删除")
+    Path(entry["path"]).unlink(missing_ok=True)
+    shutil.rmtree(FRAMES_DIR / video_id, ignore_errors=True)
+    _save_registry(registry)
+    return entry["name"]
+
+
+def extract_frames(
+    video_id: str,
+    start_time: datetime,
+    interval_seconds: float,
+    camera_id: str | None = None,
+) -> dict[str, Any]:
+    """ffmpeg 按固定间隔抽帧，并为每帧分配绝对时间戳。"""
+    registry = _load_registry()
+    entry = registry.get(video_id)
+    if entry is None:
+        raise FileNotFoundError("视频不存在或已删除")
+    if interval_seconds <= 0:
+        raise ValueError("抽帧间隔必须大于 0 秒")
+
+    frames_dir = FRAMES_DIR / video_id
+    shutil.rmtree(frames_dir, ignore_errors=True)  # 重新抽帧时清空旧帧
+    frames_dir.mkdir(parents=True, exist_ok=True)
+
+    duration = float(entry.get("duration_seconds") or 0.0)
+    if interval_seconds >= 10 and duration > 0:
+        # 大间隔：逐帧关键帧定位（-ss 输入侧 seek），避免整片解码长视频
+        offset = 0.0
+        index = 1
+        while offset < duration:
+            result = subprocess.run(
+                [
+                    "ffmpeg", "-y", "-ss", f"{offset:.3f}", "-i", entry["path"],
+                    "-frames:v", "1", "-q:v", "2",
+                    str(frames_dir / f"frame_{index:05d}.jpg"),
+                ],
+                capture_output=True, text=True, timeout=120,
+            )
+            if result.returncode != 0:
+                raise ValueError(f"ffmpeg 抽帧失败（{offset:.0f}s 处）：{result.stderr[-200:]}")
+            offset += interval_seconds
+            index += 1
+    else:
+        # 小间隔：fps 滤镜一次完成
+        result = subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", entry["path"],
+                "-vf", f"fps=1/{interval_seconds}",
+                "-q:v", "2",
+                str(frames_dir / "frame_%05d.jpg"),
+            ],
+            capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_SECONDS,
+        )
+        if result.returncode != 0:
+            raise ValueError(f"ffmpeg 抽帧失败：{result.stderr[-300:]}")
+
+    frame_files = sorted(frames_dir.glob("frame_*.jpg"))
+    frames: list[dict[str, Any]] = []
+    for i, path in enumerate(frame_files):
+        # fps=1/interval 滤镜的第 i 帧约对应视频内 i × interval 秒处
+        image_time = start_time + timedelta(seconds=i * interval_seconds)
+        frames.append(
+            {
+                "image_id": f"{video_id}-f{i:05d}",
+                "image_time": image_time.isoformat(timespec="seconds"),
+                # 滞后对齐：帧时刻 τ 对应 τ + 24 min 的出水浊度
+                "target_time": (image_time + timedelta(minutes=24)).isoformat(timespec="seconds"),
+                "file_name": path.name,
+                "video_id": video_id,
+                "camera_id": camera_id,
+            }
+        )
+    (frames_dir / "frames.json").write_text(json.dumps(frames, ensure_ascii=False, indent=2))
+
+    entry.update(
+        frame_count=len(frames),
+        start_time=start_time.isoformat(timespec="seconds"),
+        interval_seconds=interval_seconds,
+        camera_id=camera_id,
+    )
+    registry[video_id] = entry
+    _save_registry(registry)
+    return {"video_id": video_id, "frame_count": len(frames), "frames": frames}
+
+
+def list_frames(video_id: str) -> list[dict[str, Any]]:
+    frames_path = FRAMES_DIR / video_id / "frames.json"
+    if not frames_path.exists():
+        return []
+    try:
+        return json.loads(frames_path.read_text())
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def frame_file_path(video_id: str, file_name: str) -> Path:
+    # 防路径穿越：仅允许 frame_XXXXX.jpg 形式的文件名
+    if not re.fullmatch(r"frame_\d{5}\.jpg", file_name):
+        raise FileNotFoundError("非法的帧文件名")
+    path = FRAMES_DIR / video_id / file_name
+    if not path.exists():
+        raise FileNotFoundError("帧文件不存在")
+    return path

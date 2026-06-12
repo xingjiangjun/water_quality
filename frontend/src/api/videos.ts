@@ -1,0 +1,42 @@
+import http from './http'
+import type { ExtractFramesResult, FrameInfo, VideoInfo } from '@/types/video'
+
+export async function listVideos(): Promise<VideoInfo[]> {
+  const { data } = await http.get<VideoInfo[]>('/videos')
+  return data
+}
+
+export async function uploadVideo(file: File): Promise<VideoInfo> {
+  const formData = new FormData()
+  formData.append('file', file)
+  const { data } = await http.post<VideoInfo>('/videos', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 30 * 60 * 1000 // 大视频上传可能较慢
+  })
+  return data
+}
+
+export async function deleteVideo(videoId: string): Promise<void> {
+  await http.delete(`/videos/${videoId}`)
+}
+
+export async function extractFrames(
+  videoId: string,
+  params: { start_time: string; interval_seconds: number; camera_id?: string | null }
+): Promise<ExtractFramesResult> {
+  const { data } = await http.post<ExtractFramesResult>(`/videos/${videoId}/extract-frames`, params, {
+    timeout: 15 * 60 * 1000
+  })
+  return data
+}
+
+export async function listFrames(videoId: string): Promise<FrameInfo[]> {
+  const { data } = await http.get<FrameInfo[]>(`/videos/${videoId}/frames`)
+  return data
+}
+
+/** 帧图片预览地址 */
+export function frameUrl(videoId: string, fileName: string): string {
+  const base = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ''
+  return `${base}/api/v1/videos/${videoId}/frames/${fileName}`
+}

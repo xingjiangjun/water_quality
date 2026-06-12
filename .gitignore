@@ -10,6 +10,8 @@ backend/storage/processed/
 backend/storage/model_selection.json
 backend/storage/raw_uploads/
 backend/storage/file_registry.json
+backend/storage/floc_videos/
+backend/storage/floc_frames/
 
 # 水厂原始数据（不入库）
 data_samples/
