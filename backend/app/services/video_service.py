@@ -23,6 +23,20 @@ REGISTRY_PATH = VIDEO_DIR / "videos.json"
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv"}
 FFMPEG_TIMEOUT_SECONDS = 900
 
+# 时间水印字体（缺失时自动跳过水印，不阻塞抽帧）
+DRAWTEXT_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+
+def _timestamp_filter(label: str) -> str | None:
+    """把帧的绝对时刻烧录到画面右下角（白字黑底，便于人工核对与留档）。"""
+    if not Path(DRAWTEXT_FONT).exists():
+        return None
+    escaped = label.replace(":", r"\:")
+    return (
+        f"drawtext=fontfile={DRAWTEXT_FONT}:text='{escaped}'"
+        ":x=w-tw-28:y=h-th-20:fontsize=44:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=14"
+    )
+
 # 从文件名猜测视频起始时间，如 20250901_172000 / 2025-09-01 17-20-00
 _FILENAME_TIME_PATTERN = re.compile(
     r"(20\d{2})[-_.年]?(\d{1,2})[-_.月]?(\d{1,2})[日]?[-_ T.]?(\d{2})[-_:.时]?(\d{2})[-_:.分]?(\d{2})?"
@@ -187,16 +201,19 @@ def extract_frames(
 
     duration = float(entry.get("duration_seconds") or 0.0)
     if interval_seconds >= 10 and duration > 0:
-        # 大间隔：逐帧关键帧定位（-ss 输入侧 seek），避免整片解码长视频
+        # 大间隔：逐帧关键帧定位（-ss 输入侧 seek），避免整片解码长视频；
+        # 文件名带时间戳，画面右下角烧录该帧绝对时刻
         offset = 0.0
         index = 1
         while offset < duration:
+            image_time = start_time + timedelta(seconds=offset)
+            out_name = f"frame_{index:05d}_{image_time.strftime('%Y%m%dT%H%M%S')}.jpg"
+            cmd = ["ffmpeg", "-y", "-ss", f"{offset:.3f}", "-i", entry["path"], "-frames:v", "1", "-q:v", "2"]
+            text_filter = _timestamp_filter(image_time.strftime("%Y-%m-%d %H:%M:%S"))
+            if text_filter:
+                cmd += ["-vf", text_filter]
             result = subprocess.run(
-                [
-                    "ffmpeg", "-y", "-ss", f"{offset:.3f}", "-i", entry["path"],
-                    "-frames:v", "1", "-q:v", "2",
-                    str(frames_dir / f"frame_{index:05d}.jpg"),
-                ],
+                cmd + [str(frames_dir / out_name)],
                 capture_output=True, text=True, timeout=120,
             )
             if result.returncode != 0:
@@ -204,11 +221,18 @@ def extract_frames(
             offset += interval_seconds
             index += 1
     else:
-        # 小间隔：fps 滤镜一次完成
+        # 小间隔：fps 滤镜一次完成，水印用 pts+localtime 自动展开为各帧时刻
+        filters = [f"fps=1/{interval_seconds}"]
+        epoch_filter = _timestamp_filter("")
+        if epoch_filter:
+            epoch = int(start_time.timestamp())
+            filters.append(
+                epoch_filter.replace("text=''", f"text='%{{pts\\:localtime\\:{epoch}}}'")
+            )
         result = subprocess.run(
             [
                 "ffmpeg", "-y", "-i", entry["path"],
-                "-vf", f"fps=1/{interval_seconds}",
+                "-vf", ",".join(filters),
                 "-q:v", "2",
                 str(frames_dir / "frame_%05d.jpg"),
             ],
@@ -216,11 +240,14 @@ def extract_frames(
         )
         if result.returncode != 0:
             raise ValueError(f"ffmpeg 抽帧失败：{result.stderr[-300:]}")
+        # 统一文件名格式：补上时间戳后缀
+        for i, path in enumerate(sorted(frames_dir.glob("frame_*.jpg"))):
+            image_time = start_time + timedelta(seconds=i * interval_seconds)
+            path.rename(frames_dir / f"frame_{i + 1:05d}_{image_time.strftime('%Y%m%dT%H%M%S')}.jpg")
 
     frame_files = sorted(frames_dir.glob("frame_*.jpg"))
     frames: list[dict[str, Any]] = []
     for i, path in enumerate(frame_files):
-        # fps=1/interval 滤镜的第 i 帧约对应视频内 i × interval 秒处
         image_time = start_time + timedelta(seconds=i * interval_seconds)
         frames.append(
             {
@@ -257,8 +284,8 @@ def list_frames(video_id: str) -> list[dict[str, Any]]:
 
 
 def frame_file_path(video_id: str, file_name: str) -> Path:
-    # 防路径穿越：仅允许 frame_XXXXX.jpg 形式的文件名
-    if not re.fullmatch(r"frame_\d{5}\.jpg", file_name):
+    # 防路径穿越：仅允许 frame_XXXXX[_时间戳].jpg 形式的文件名
+    if not re.fullmatch(r"frame_\d{5}(_\d{8}T\d{6})?\.jpg", file_name):
         raise FileNotFoundError("非法的帧文件名")
     path = FRAMES_DIR / video_id / file_name
     if not path.exists():

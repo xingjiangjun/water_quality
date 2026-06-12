@@ -3,7 +3,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
-import { Delete, Picture, Scissor, UploadFilled } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Close, Delete, Picture, Scissor, UploadFilled } from '@element-plus/icons-vue'
 import { deleteVideo, extractFrames, frameUrl, listFrames, listVideos, uploadVideo } from '@/api/videos'
 import type { FrameInfo, VideoInfo } from '@/types/video'
 
@@ -122,9 +122,32 @@ async function handleDelete(video: VideoInfo) {
   }
 }
 
-const previewList = computed(() =>
-  selectedVideo.value ? frames.value.map((f) => frameUrl(f.video_id, f.file_name)) : []
+// 弹窗式帧预览（固定尺寸，滚轮不再触发缩放）
+const previewIndex = ref<number | null>(null)
+const previewVisible = computed({
+  get: () => previewIndex.value !== null,
+  set: (open: boolean) => {
+    if (!open) previewIndex.value = null
+  }
+})
+const currentFrame = computed<FrameInfo | null>(() =>
+  previewIndex.value === null ? null : frames.value[previewIndex.value] ?? null
 )
+
+function openPreview(index: number) {
+  previewIndex.value = index
+}
+
+function stepPreview(delta: number) {
+  if (previewIndex.value === null) return
+  const next = previewIndex.value + delta
+  if (next >= 0 && next < frames.value.length) previewIndex.value = next
+}
+
+function collapseFrames() {
+  selectedVideo.value = null
+  frames.value = []
+}
 
 function formatDuration(seconds: number) {
   return `${Math.round(seconds / 60)} 分钟`
@@ -226,26 +249,48 @@ function formatSize(bytes: number) {
     </div>
 
     <div v-if="selectedVideo" class="glass-card is-static section-card" v-loading="framesLoading">
-      <h3 class="card-title">
-        抽帧预览：{{ selectedVideo.name }}
-        <span class="frame-meta">
-          共 {{ frames.length }} 帧 · 间隔 {{ selectedVideo.interval_seconds }} 秒 · 帧时刻 τ 对应 τ + 24 min 出水浊度
-        </span>
-      </h3>
+      <div class="frames-head">
+        <h3 class="card-title frames-title">
+          抽帧预览：{{ selectedVideo.name }}
+          <span class="frame-meta">
+            共 {{ frames.length }} 帧 · 间隔 {{ selectedVideo.interval_seconds }} 秒 · 帧时刻 τ 对应 τ + 24 min 出水浊度
+          </span>
+        </h3>
+        <el-button :icon="Close" size="small" @click="collapseFrames">收起</el-button>
+      </div>
       <div class="frame-grid">
-        <div v-for="(frame, index) in frames" :key="frame.image_id" class="frame-item">
-          <el-image
-            :src="frameUrl(frame.video_id, frame.file_name)"
-            :preview-src-list="previewList"
-            :initial-index="index"
-            fit="cover"
-            lazy
-            class="frame-image"
-          />
+        <div v-for="(frame, index) in frames" :key="frame.image_id" class="frame-item" @click="openPreview(index)">
+          <el-image :src="frameUrl(frame.video_id, frame.file_name)" fit="cover" lazy class="frame-image" />
           <div class="frame-caption">{{ dayjs(frame.image_time).format('HH:mm:ss') }}</div>
         </div>
       </div>
     </div>
+
+    <el-dialog v-model="previewVisible" width="68%" top="4vh" :show-close="true" class="frame-dialog">
+      <template #header>
+        <span class="dialog-title">
+          {{ currentFrame ? dayjs(currentFrame.image_time).format('YYYY-MM-DD HH:mm:ss') : '' }}
+          <span class="dialog-sub" v-if="currentFrame">
+            （第 {{ (previewIndex ?? 0) + 1 }} / {{ frames.length }} 帧 · 对应出水时刻
+            {{ dayjs(currentFrame.target_time).format('HH:mm:ss') }}）
+          </span>
+        </span>
+      </template>
+      <img
+        v-if="currentFrame"
+        :src="frameUrl(currentFrame.video_id, currentFrame.file_name)"
+        class="dialog-image"
+        alt="矾花帧"
+      />
+      <template #footer>
+        <el-button :icon="ArrowLeft" :disabled="(previewIndex ?? 0) <= 0" @click="stepPreview(-1)">
+          上一帧
+        </el-button>
+        <el-button :disabled="(previewIndex ?? 0) >= frames.length - 1" @click="stepPreview(1)">
+          下一帧<el-icon class="el-icon--right"><ArrowRight /></el-icon>
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="extractDialog" title="视频抽帧" width="460px">
       <el-form label-width="110px">
@@ -358,11 +403,48 @@ function formatSize(bytes: number) {
   color: var(--wq-text-secondary);
 }
 
+.frames-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.frames-title {
+  margin-bottom: 16px;
+}
+
 .frame-meta {
   font-size: 12px;
   font-weight: 400;
   color: var(--wq-text-secondary);
   margin-left: 8px;
+}
+
+.frame-item {
+  cursor: pointer;
+}
+
+.frame-item:hover .frame-image {
+  border-color: var(--wq-border-strong);
+}
+
+.dialog-title {
+  font-family: monospace;
+  font-size: 15px;
+  color: var(--wq-cyan);
+}
+
+.dialog-sub {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+}
+
+.dialog-image {
+  width: 100%;
+  border-radius: 8px;
+  display: block;
 }
 
 .frame-grid {
