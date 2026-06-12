@@ -60,6 +60,26 @@ def test_upload_extract_and_delete(test_video):
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/jpeg"
 
+    # 质量筛查：写回质量标签与得分
+    response = client.post(f"/api/v1/videos/{video_id}/screen-frames")
+    assert response.status_code == 200
+    screened = response.json()
+    assert screened["total"] == result["frame_count"]
+    assert "quality_label" in screened["frames"][0]
+    assert 0 <= screened["frames"][0]["quality_score"] <= 1
+
+    # 仅删原片：帧保留、原片标记删除、不能再抽帧
+    assert client.delete(f"/api/v1/videos/{video_id}/file").status_code == 200
+    listed = client.get("/api/v1/videos").json()
+    entry = next(v for v in listed if v["video_id"] == video_id)
+    assert entry["file_deleted"] is True
+    assert client.get(f"/api/v1/videos/{video_id}/frames").json()
+    response = client.post(
+        f"/api/v1/videos/{video_id}/extract-frames",
+        json={"start_time": "2099-01-01T00:00:00", "interval_seconds": 2},
+    )
+    assert response.status_code == 400
+
     assert client.delete(f"/api/v1/videos/{video_id}").status_code == 200
 
 

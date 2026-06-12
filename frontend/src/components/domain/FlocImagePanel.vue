@@ -3,13 +3,31 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
-import { ArrowLeft, ArrowRight, Close, Delete, Picture, Scissor, UploadFilled } from '@element-plus/icons-vue'
-import { deleteVideo, extractFrames, frameUrl, listFrames, listVideos, uploadVideo } from '@/api/videos'
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Close,
+  Picture,
+  Scissor,
+  Search,
+  UploadFilled
+} from '@element-plus/icons-vue'
+import {
+  deleteVideo,
+  deleteVideoFileOnly,
+  extractFrames,
+  frameUrl,
+  listFrames,
+  listVideos,
+  screenFrames,
+  uploadVideo
+} from '@/api/videos'
 import type { FrameInfo, VideoInfo } from '@/types/video'
 
 const stages = [
   { title: '视频抽帧', desc: '按间隔抽帧并分配绝对时间戳', icon: '🎞', enabled: true },
-  { title: '质量筛查', desc: '模糊、过曝、补光异常剔除', icon: '🔍', enabled: false },
+  { title: '质量筛查', desc: '模糊、过曝、过暗自动检测', icon: '🔍', enabled: true },
   { title: '特征提取', desc: '矾花数量/面积/纹理/embedding', icon: '🧮', enabled: false },
   { title: '滞后对齐', desc: 'τ 对齐 τ + 24 min 出水浊度', icon: '⏱', enabled: false },
   { title: '输出训练表', desc: '生成 train_image_forward', icon: '📤', enabled: false }
@@ -103,27 +121,59 @@ async function showFrames(video: VideoInfo) {
   }
 }
 
-async function handleDelete(video: VideoInfo) {
+async function handleDelete(video: VideoInfo, mode: 'file' | 'all') {
+  const message =
+    mode === 'file'
+      ? `确定删除「${video.name}」的原片以释放磁盘空间？已抽取的 ${video.frame_count} 张帧及时间信息将保留，但之后无法再重新抽帧。`
+      : `确定彻底删除「${video.name}」？原片与全部 ${video.frame_count} 张抽帧都会被删除，不可恢复。`
   try {
-    await ElMessageBox.confirm(
-      `确定删除视频「${video.name}」及其全部 ${video.frame_count} 张抽帧？`,
-      '删除确认',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
-    )
+    await ElMessageBox.confirm(message, mode === 'file' ? '删除原片（保留帧）' : '全部删除', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
   } catch {
     return
   }
   try {
-    await deleteVideo(video.video_id)
-    ElMessage.success('已删除')
-    if (selectedVideo.value?.video_id === video.video_id) {
-      selectedVideo.value = null
-      frames.value = []
+    if (mode === 'file') {
+      await deleteVideoFileOnly(video.video_id)
+      ElMessage.success('原片已删除，抽帧已保留')
+    } else {
+      await deleteVideo(video.video_id)
+      ElMessage.success('已全部删除')
+      if (selectedVideo.value?.video_id === video.video_id) collapseFrames()
     }
     await refresh()
   } catch {
     // 错误已由 http 拦截器统一提示
   }
+}
+
+const screening = ref(false)
+
+async function runScreening() {
+  if (!selectedVideo.value) return
+  screening.value = true
+  try {
+    const result = await screenFrames(selectedVideo.value.video_id)
+    frames.value = result.frames
+    const detail = Object.entries(result.label_counts)
+      .map(([label, count]) => `${label} ${count}`)
+      .join(' / ')
+    ElMessage.success(`质量筛查完成：${detail}`)
+    await refresh()
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  } finally {
+    screening.value = false
+  }
+}
+
+function qualityTagType(label?: string) {
+  if (label === '合格') return 'success'
+  if (label === undefined) return 'info'
+  return 'danger'
 }
 
 // 弹窗式帧预览（固定尺寸，滚轮不再触发缩放）
@@ -228,20 +278,27 @@ function formatSize(bytes: number) {
             {{ row.start_time ?? row.guessed_start_time ?? '未知' }}
           </template>
         </el-table-column>
-        <el-table-column label="已抽帧" width="90">
+        <el-table-column label="已抽帧" width="110">
           <template #default="{ row }">
             <el-tag v-if="row.frame_count > 0" type="success" size="small" effect="plain">
-              {{ row.frame_count }} 帧
+              {{ row.frame_count }} 帧{{ row.passed_count != null ? ` / 合格 ${row.passed_count}` : '' }}
             </el-tag>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="210" fixed="right">
+        <el-table-column label="原片" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.file_deleted" type="info" size="small" effect="plain">已删除</el-tag>
+            <el-tag v-else type="success" size="small" effect="plain">在库</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
             <el-button
               type="primary"
               size="small"
               :icon="Scissor"
+              :disabled="row.file_deleted"
               :loading="extracting === row.video_id"
               @click="openExtract(row)"
             >
@@ -255,7 +312,22 @@ function formatSize(bytes: number) {
             >
               查看帧
             </el-button>
-            <el-button type="danger" size="small" link :icon="Delete" @click="handleDelete(row)" />
+            <el-dropdown trigger="click" class="delete-dropdown">
+              <el-button type="danger" size="small" plain>
+                删除<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item
+                    :disabled="row.file_deleted || row.frame_count === 0"
+                    @click="handleDelete(row, 'file')"
+                  >
+                    仅删原片（保留帧，腾空间）
+                  </el-dropdown-item>
+                  <el-dropdown-item @click="handleDelete(row, 'all')">全部删除（含抽帧）</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </el-table-column>
       </el-table>
@@ -269,12 +341,29 @@ function formatSize(bytes: number) {
             共 {{ frames.length }} 帧 · 间隔 {{ selectedVideo.interval_seconds }} 秒 · 帧时刻 τ 对应 τ + 24 min 出水浊度
           </span>
         </h3>
-        <el-button :icon="Close" size="small" @click="collapseFrames">收起</el-button>
+        <div class="frames-actions">
+          <el-button type="primary" size="small" :icon="Search" :loading="screening" @click="runScreening">
+            质量筛查
+          </el-button>
+          <el-button :icon="Close" size="small" @click="collapseFrames">收起</el-button>
+        </div>
       </div>
       <div class="frame-grid">
         <div v-for="(frame, index) in frames" :key="frame.image_id" class="frame-item" @click="openPreview(index)">
           <el-image :src="frameUrl(frame.video_id, frame.file_name)" fit="cover" lazy class="frame-image" />
-          <div class="frame-caption">{{ dayjs(frame.image_time).format('HH:mm:ss') }}</div>
+          <el-tag
+            v-if="frame.quality_label"
+            :type="qualityTagType(frame.quality_label)"
+            size="small"
+            effect="dark"
+            class="frame-quality-tag"
+          >
+            {{ frame.quality_label }}
+          </el-tag>
+          <div class="frame-caption">
+            {{ dayjs(frame.image_time).format('HH:mm:ss') }}
+            <span v-if="frame.quality_score != null" class="frame-score">· {{ frame.quality_score.toFixed(2) }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -295,6 +384,15 @@ function formatSize(bytes: number) {
         class="dialog-image"
         alt="矾花帧"
       />
+      <div v-if="currentFrame?.quality_label" class="dialog-quality">
+        <el-tag :type="qualityTagType(currentFrame.quality_label)" effect="dark" size="small">
+          {{ currentFrame.quality_label }}
+        </el-tag>
+        <span class="dialog-metrics">
+          质量分 {{ currentFrame.quality_score?.toFixed(2) }} · 锐度 {{ currentFrame.sharpness?.toFixed(0) }} ·
+          亮度 {{ currentFrame.brightness_mean?.toFixed(0) }}
+        </span>
+      </div>
       <template #footer>
         <el-button :icon="ArrowLeft" :disabled="(previewIndex ?? 0) <= 0" @click="stepPreview(-1)">
           上一帧
@@ -439,8 +537,42 @@ function formatSize(bytes: number) {
   margin-left: 8px;
 }
 
+.frames-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.delete-dropdown {
+  margin-left: 10px;
+  vertical-align: middle;
+}
+
 .frame-item {
   cursor: pointer;
+  position: relative;
+}
+
+.frame-quality-tag {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.frame-score {
+  color: var(--wq-text-secondary);
+}
+
+.dialog-quality {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.dialog-metrics {
+  font-size: 12px;
+  color: var(--wq-text-secondary);
 }
 
 .frame-item:hover .frame-image {

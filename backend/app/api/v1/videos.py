@@ -32,12 +32,33 @@ async def upload_video(file: UploadFile = File(...)) -> dict:
 
 @router.delete("/{video_id}")
 def delete_video(video_id: str) -> dict:
-    """删除视频及其全部抽帧。"""
+    """全部删除：原片 + 全部抽帧 + 记录。"""
     try:
         name = video_service.delete_video(video_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"deleted": name}
+
+
+@router.delete("/{video_id}/file")
+def delete_video_file_only(video_id: str) -> dict:
+    """仅删除原片腾空间，保留抽帧与记录。"""
+    try:
+        name = video_service.delete_video_file_only(video_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"file_deleted": name}
+
+
+@router.post("/{video_id}/screen-frames")
+def screen_frames(video_id: str) -> dict:
+    """对该视频全部抽帧做质量筛查（模糊/过曝/过暗检测），结果写回帧元数据。"""
+    try:
+        return video_service.screen_frames(video_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/{video_id}/extract-frames")

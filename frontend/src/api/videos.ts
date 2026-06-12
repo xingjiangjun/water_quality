@@ -1,5 +1,5 @@
 import http from './http'
-import type { ExtractFramesResult, FrameInfo, VideoInfo } from '@/types/video'
+import type { ExtractFramesResult, FrameInfo, ScreenFramesResult, VideoInfo } from '@/types/video'
 
 export async function listVideos(): Promise<VideoInfo[]> {
   const { data } = await http.get<VideoInfo[]>('/videos')
@@ -26,6 +26,18 @@ export async function uploadVideo(
 
 export async function deleteVideo(videoId: string): Promise<void> {
   await http.delete(`/videos/${videoId}`)
+}
+
+/** 仅删除原片腾空间，保留抽帧 */
+export async function deleteVideoFileOnly(videoId: string): Promise<void> {
+  await http.delete(`/videos/${videoId}/file`)
+}
+
+export async function screenFrames(videoId: string): Promise<ScreenFramesResult> {
+  const { data } = await http.post<ScreenFramesResult>(`/videos/${videoId}/screen-frames`, null, {
+    timeout: 10 * 60 * 1000
+  })
+  return data
 }
 
 export async function extractFrames(

@@ -15,6 +15,11 @@ export interface VideoInfo {
   start_time: string | null
   interval_seconds: number | null
   camera_id: string | null
+  /** 原片已删除（仅保留抽帧） */
+  file_deleted?: boolean
+  /** 质量筛查时间与合格帧数 */
+  screened_at?: string | null
+  passed_count?: number | null
 }
 
 /** 抽帧元数据：帧时刻 τ 对应 τ + 24 min 的出水浊度标签 */
@@ -25,6 +30,21 @@ export interface FrameInfo {
   file_name: string
   video_id: string
   camera_id: string | null
+  /** 质量筛查结果（未筛查时为空） */
+  quality_label?: string
+  quality_passed?: boolean
+  quality_score?: number
+  sharpness?: number
+  brightness_mean?: number
+  overexposure_ratio?: number
+}
+
+export interface ScreenFramesResult {
+  video_id: string
+  total: number
+  passed: number
+  label_counts: Record<string, number>
+  frames: FrameInfo[]
 }
 
 export interface ExtractFramesResult {

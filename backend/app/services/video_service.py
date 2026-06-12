@@ -155,13 +155,19 @@ def _scan_local_videos() -> None:
             _register(path, path.name, source="manual")
         except Exception:  # noqa: BLE001 个别损坏文件不阻塞列表
             continue
-    # 清理已被手动删除的文件的注册记录
+    # 文件不在了：有抽帧的标记「原片已删」保留帧；没有抽帧的直接清掉记录
     registry = _load_registry()
-    stale = [vid for vid, entry in registry.items() if not Path(entry["path"]).exists()]
-    if stale:
-        for vid in stale:
+    changed = False
+    for vid in list(registry.keys()):
+        entry = registry[vid]
+        if entry.get("file_deleted") or Path(entry["path"]).exists():
+            continue
+        if entry.get("frame_count", 0) > 0:
+            entry["file_deleted"] = True
+        else:
             registry.pop(vid)
-            shutil.rmtree(FRAMES_DIR / vid, ignore_errors=True)
+        changed = True
+    if changed:
         _save_registry(registry)
 
 
@@ -171,12 +177,28 @@ def list_videos() -> list[dict[str, Any]]:
 
 
 def delete_video(video_id: str) -> str:
+    """全部删除：原片 + 全部抽帧 + 注册记录。"""
     registry = _load_registry()
     entry = registry.pop(video_id, None)
     if entry is None:
         raise FileNotFoundError("视频不存在或已删除")
     Path(entry["path"]).unlink(missing_ok=True)
     shutil.rmtree(FRAMES_DIR / video_id, ignore_errors=True)
+    _save_registry(registry)
+    return entry["name"]
+
+
+def delete_video_file_only(video_id: str) -> str:
+    """仅删除原片腾空间，保留抽帧与记录（磁盘空间有限时的常规归档操作）。"""
+    registry = _load_registry()
+    entry = registry.get(video_id)
+    if entry is None:
+        raise FileNotFoundError("视频不存在或已删除")
+    if entry.get("frame_count", 0) == 0:
+        raise ValueError("该视频还没有抽帧，仅删原片会导致数据全部丢失；请先抽帧或使用「全部删除」")
+    Path(entry["path"]).unlink(missing_ok=True)
+    entry["file_deleted"] = True
+    registry[video_id] = entry
     _save_registry(registry)
     return entry["name"]
 
@@ -192,6 +214,8 @@ def extract_frames(
     entry = registry.get(video_id)
     if entry is None:
         raise FileNotFoundError("视频不存在或已删除")
+    if entry.get("file_deleted"):
+        raise ValueError("该视频原片已删除，无法重新抽帧；已有抽帧仍可查看和筛查")
     if interval_seconds <= 0:
         raise ValueError("抽帧间隔必须大于 0 秒")
 
@@ -271,6 +295,41 @@ def extract_frames(
     registry[video_id] = entry
     _save_registry(registry)
     return {"video_id": video_id, "frame_count": len(frames), "frames": frames}
+
+
+def screen_frames(video_id: str) -> dict[str, Any]:
+    """对某视频的全部抽帧做质量筛查，结果写回帧元数据。"""
+    from app.services import frame_quality
+
+    frames = list_frames(video_id)
+    if not frames:
+        raise FileNotFoundError("该视频还没有抽帧，请先抽帧再筛查")
+
+    frames_dir = FRAMES_DIR / video_id
+    label_counts: dict[str, int] = {}
+    for frame in frames:
+        path = frames_dir / frame["file_name"]
+        if not path.exists():
+            frame.update(quality_label="文件缺失", quality_passed=False, quality_score=0.0)
+        else:
+            frame.update(frame_quality.assess_frame(path))
+        label_counts[frame["quality_label"]] = label_counts.get(frame["quality_label"], 0) + 1
+
+    (frames_dir / "frames.json").write_text(json.dumps(frames, ensure_ascii=False, indent=2))
+
+    passed = sum(1 for f in frames if f.get("quality_passed"))
+    registry = _load_registry()
+    if video_id in registry:
+        registry[video_id]["screened_at"] = datetime.now().isoformat(timespec="seconds")
+        registry[video_id]["passed_count"] = passed
+        _save_registry(registry)
+    return {
+        "video_id": video_id,
+        "total": len(frames),
+        "passed": passed,
+        "label_counts": label_counts,
+        "frames": frames,
+    }
 
 
 def list_frames(video_id: str) -> list[dict[str, Any]]:
