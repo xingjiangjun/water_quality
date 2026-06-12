@@ -6,12 +6,20 @@ export async function listVideos(): Promise<VideoInfo[]> {
   return data
 }
 
-export async function uploadVideo(file: File): Promise<VideoInfo> {
+export async function uploadVideo(
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<VideoInfo> {
   const formData = new FormData()
   formData.append('file', file)
   const { data } = await http.post<VideoInfo>('/videos', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 30 * 60 * 1000 // 大视频上传可能较慢
+    timeout: 60 * 60 * 1000, // GB 级视频上传可能较慢
+    onUploadProgress: (event) => {
+      if (onProgress && event.total) {
+        onProgress(Math.round((event.loaded / event.total) * 100))
+      }
+    }
   })
   return data
 }

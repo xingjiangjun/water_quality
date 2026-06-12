@@ -18,6 +18,7 @@ const stages = [
 const videos = ref<VideoInfo[]>([])
 const loading = ref(true)
 const uploading = ref(false)
+const uploadPercent = ref(0)
 const extracting = ref('')
 
 const selectedVideo = ref<VideoInfo | null>(null)
@@ -45,8 +46,11 @@ async function refresh() {
 
 async function handleUpload(options: UploadRequestOptions) {
   uploading.value = true
+  uploadPercent.value = 0
   try {
-    const info = await uploadVideo(options.file)
+    const info = await uploadVideo(options.file, (percent) => {
+      uploadPercent.value = percent
+    })
     ElMessage.success(`视频已上传：${info.name}`)
     await refresh()
   } catch {
@@ -59,7 +63,7 @@ async function handleUpload(options: UploadRequestOptions) {
 function openExtract(video: VideoInfo) {
   extractForm.video = video
   extractForm.start_time = video.start_time ?? video.guessed_start_time ?? dayjs().format('YYYY-MM-DDTHH:mm:ss')
-  extractForm.interval_seconds = video.interval_seconds ?? 60
+  extractForm.interval_seconds = video.interval_seconds ?? 300
   extractForm.camera_id = video.camera_id ?? 'CAM-01'
   extractDialog.value = true
 }
@@ -182,21 +186,30 @@ function formatSize(bytes: number) {
         type="info"
         :closable="false"
         show-icon
-        title="大视频（GB 级）建议直接拷贝到 backend/storage/floc_videos/ 目录，刷新后自动识别；文件名形如 video_20250908_222010 时起始时间自动解析。注意：相机画面时钟与文件名时间可能有约 1 分钟偏差，抽帧前可在对话框中修正起始时间。"
+        title="GB 级视频支持网页上传（带进度条）；服务器本机也可直接拷贝到 backend/storage/floc_videos/ 目录，刷新自动识别。文件名形如 video_20250908_222010 时起始时间自动解析；相机画面时钟与文件名时间可能有约 1 分钟偏差，抽帧前可在对话框中修正。"
         class="hint-alert"
       />
 
       <el-upload
         drag
         :show-file-list="false"
+        :disabled="uploading"
         accept=".mp4,.avi,.mov,.mkv"
         :http-request="handleUpload"
         class="video-upload"
       >
         <el-icon class="upload-icon" :size="32"><UploadFilled /></el-icon>
         <div class="el-upload__text">
-          {{ uploading ? '上传中…' : '拖拽视频到此处，或点击上传（小文件适用）' }}
+          {{ uploading ? `上传中… ${uploadPercent}%` : '拖拽视频到此处，或点击上传' }}
         </div>
+        <el-progress
+          v-if="uploading"
+          :percentage="uploadPercent"
+          :stroke-width="8"
+          striped
+          striped-flow
+          class="upload-progress"
+        />
       </el-upload>
 
       <el-table :data="videos" size="small" class="video-table">
@@ -389,6 +402,11 @@ function formatSize(bytes: number) {
 
 .video-upload :deep(.el-upload-dragger) {
   padding: 14px 0;
+}
+
+.upload-progress {
+  width: 70%;
+  margin: 10px auto 0;
 }
 
 .upload-icon {
