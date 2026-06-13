@@ -1,0 +1,90 @@
+export interface ParamSpec {
+  name: string
+  label: string
+  type: 'int' | 'float'
+  default: number
+  min: number | null
+  max: number | null
+}
+
+export interface AlgorithmInfo {
+  name: string
+  label: string
+  description: string
+  handles_nan: boolean
+  is_baseline: boolean
+  param_specs: ParamSpec[]
+}
+
+export interface FeatureCatalogItem {
+  name: string
+  label: string
+  unit: string
+  default: boolean
+}
+
+export interface DatasetInfo {
+  name: string
+  title: string
+  path: string
+  rows: number
+  start: string
+  end: string
+}
+
+export interface Metrics {
+  mae: number
+  rmse: number
+  r2: number
+  mape: number
+  within_tolerance_pct: number
+  tolerance_ntu: number
+}
+
+export interface ExperimentData {
+  total_rows: number
+  used_rows: number
+  dropped_rows: number
+  start: string
+  end: string
+  train_rows: number
+  test_rows: number
+  split_time: string
+}
+
+export interface ScatterPoint {
+  actual: number
+  predicted: number
+}
+
+export interface Experiment {
+  experiment_id: string
+  name: string
+  algorithm: string
+  algorithm_label: string
+  is_baseline: boolean
+  dataset_name: string
+  features: string[]
+  params: Record<string, number>
+  train_ratio: number
+  created_at: string
+  data: ExperimentData
+  train_metrics: Metrics
+  test_metrics: Metrics
+  feature_importance: Record<string, number> | null
+  scatter?: ScatterPoint[]
+  is_active?: boolean
+  activatable?: boolean
+  blocking_features?: string[]
+}
+
+export interface TrainRequest {
+  name: string
+  dataset_name: string
+  algorithm: string
+  features: string[]
+  params: Record<string, number>
+  train_ratio: number
+  start_time?: string | null
+  end_time?: string | null
+}

@@ -96,15 +96,45 @@ def _save_selection(selection: dict[str, str]) -> None:
 
 
 def get_model_status() -> list[dict[str, Any]]:
+    from app.ml import active_model, registry
+
     selection = _load_selection()
-    return [
-        {
-            **model,
-            "task_title": TASK_TITLES.get(model["task"], model["task"]),
-            "is_active": selection.get(model["task"]) == model["model_name"],
-        }
-        for model in MODEL_REGISTRY
-    ]
+    active_exp_id = active_model.get_active_experiment_id("turbidity_prediction")
+
+    result: list[dict[str, Any]] = []
+    for model in MODEL_REGISTRY:
+        # 出水浊度任务：有激活训练模型时，mock 不再是 active
+        is_active = selection.get(model["task"]) == model["model_name"]
+        if model["task"] == "turbidity_prediction" and active_exp_id is not None:
+            is_active = False
+        result.append(
+            {
+                **model,
+                "task_title": TASK_TITLES.get(model["task"], model["task"]),
+                "is_active": is_active,
+            }
+        )
+
+    # 把训练出的实验作为可用模型追加到出水浊度任务下
+    for exp in registry.list_experiments():
+        result.append(
+            {
+                "model_name": exp["name"],
+                "task": "turbidity_prediction",
+                "task_title": TASK_TITLES["turbidity_prediction"],
+                "model_type": f"训练模型 · {exp['algorithm_label']}",
+                "status": "trained",
+                "version": exp["experiment_id"],
+                "last_updated": exp["created_at"],
+                "input_schema": "、".join(exp["features"]),
+                "output_schema": f"测试 MAE {exp['test_metrics']['mae']} / 达标率 {exp['test_metrics']['within_tolerance_pct']}%",
+                "notes": f"在「模型训练」页训练；样本 {exp['data']['used_rows']} 行。",
+                "selectable": False,  # 通过训练页激活，不走通用切换
+                "is_active": exp["experiment_id"] == active_exp_id,
+                "experiment_id": exp["experiment_id"],
+            }
+        )
+    return result
 
 
 def set_active_model(task: str, model_name: str) -> list[dict[str, Any]]:

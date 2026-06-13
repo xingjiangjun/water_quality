@@ -2,7 +2,6 @@
 import { onMounted, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import PageHeader from '@/components/common/PageHeader.vue'
 import { fetchModelStatus, setActiveModel } from '@/api/datasets'
 import type { ModelStatus } from '@/types/dataset'
 
@@ -40,11 +39,13 @@ function statusConfig(status: string) {
 
 <template>
   <div>
-    <PageHeader
-      title="模型状态"
-      description="模型注册表：每类任务可注册多个模型并切换当前使用的版本。真实模型训练完成后注册进来即可替换 mock。"
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      title="模型注册表：内置 mock 模型 + 训练页产出的模型。出水浊度模型的激活在「模型训练」页操作。"
+      class="status-hint"
     />
-
     <div class="model-grid" v-loading="loading">
       <div
         v-for="model in models"
@@ -90,6 +91,10 @@ function statusConfig(status: string) {
 </template>
 
 <style scoped>
+.status-hint {
+  margin-bottom: 14px;
+}
+
 .model-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

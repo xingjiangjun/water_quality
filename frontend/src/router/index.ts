@@ -43,11 +43,12 @@ const router = createRouter({
         { path: 'data/management', redirect: { path: '/data', query: { tab: 'browse' } } },
         { path: 'data/schema', redirect: { path: '/data', query: { tab: 'schema' } } },
         {
-          path: 'model/status',
-          name: 'model-status',
-          component: () => import('@/views/ModelStatusView.vue'),
-          meta: { title: '模型状态' }
+          path: 'model',
+          name: 'model-center',
+          component: () => import('@/views/ModelCenterView.vue'),
+          meta: { title: '模型中心' }
         },
+        { path: 'model/status', redirect: { path: '/model', query: { tab: 'status' } } },
         {
           path: 'settings',
           name: 'settings',

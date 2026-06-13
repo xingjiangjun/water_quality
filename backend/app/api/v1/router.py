@@ -1,6 +1,16 @@
 from fastapi import APIRouter
 
-from app.api.v1 import datasets, dosage, health, images, model_status, pipeline, predictions, videos
+from app.api.v1 import (
+    datasets,
+    dosage,
+    health,
+    images,
+    model_status,
+    pipeline,
+    predictions,
+    training,
+    videos,
+)
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(health.router)
@@ -10,4 +20,5 @@ api_router.include_router(images.router)
 api_router.include_router(datasets.router)
 api_router.include_router(pipeline.router)
 api_router.include_router(videos.router)
+api_router.include_router(training.router)
 api_router.include_router(model_status.router)

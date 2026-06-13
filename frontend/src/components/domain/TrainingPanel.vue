@@ -1,0 +1,489 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import dayjs from 'dayjs'
+import type { EChartsOption } from 'echarts'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Delete, Histogram, VideoPlay } from '@element-plus/icons-vue'
+import BaseChart from '@/components/charts/BaseChart.vue'
+import {
+  activateExperiment,
+  deactivateModel,
+  deleteExperiment,
+  fetchAlgorithms,
+  fetchExperiment,
+  fetchExperiments,
+  fetchTrainingDatasets,
+  runExperiment
+} from '@/api/training'
+import type { AlgorithmInfo, DatasetInfo, Experiment, FeatureCatalogItem } from '@/types/training'
+
+const algorithms = ref<AlgorithmInfo[]>([])
+const datasets = ref<DatasetInfo[]>([])
+const featureCatalog = ref<FeatureCatalogItem[]>([])
+const experiments = ref<Experiment[]>([])
+const activeId = ref<string | null>(null)
+
+const loading = ref(true)
+const training = ref(false)
+const detail = ref<Experiment | null>(null)
+const detailVisible = ref(false)
+
+const form = reactive({
+  name: '',
+  algorithm: 'lightgbm',
+  features: [] as string[],
+  train_ratio: 0.8,
+  params: {} as Record<string, number>
+})
+
+const currentAlgo = computed(() => algorithms.value.find((a) => a.name === form.algorithm))
+
+onMounted(async () => {
+  try {
+    const [algos, ds, exps] = await Promise.all([
+      fetchAlgorithms(),
+      fetchTrainingDatasets(),
+      fetchExperiments()
+    ])
+    algorithms.value = algos
+    datasets.value = ds.datasets
+    featureCatalog.value = ds.feature_catalog
+    form.features = ds.feature_catalog.filter((f) => f.default).map((f) => f.name)
+    experiments.value = exps.experiments
+    activeId.value = exps.active_experiment_id
+    syncParams()
+  } finally {
+    loading.value = false
+  }
+})
+
+// 切换算法时重置超参为该算法默认值
+watch(() => form.algorithm, syncParams)
+function syncParams() {
+  const specs = currentAlgo.value?.param_specs ?? []
+  form.params = Object.fromEntries(specs.map((s) => [s.name, s.default]))
+}
+
+const hasDataset = computed(() => datasets.value.length > 0)
+
+async function refreshExperiments() {
+  const exps = await fetchExperiments()
+  experiments.value = exps.experiments
+  activeId.value = exps.active_experiment_id
+}
+
+async function train() {
+  if (form.features.length === 0) {
+    ElMessage.warning('请至少选择一个特征')
+    return
+  }
+  training.value = true
+  try {
+    const exp = await runExperiment({
+      name: form.name,
+      dataset_name: datasets.value[0]?.name ?? 'train_tabular_forward',
+      algorithm: form.algorithm,
+      features: form.features,
+      params: form.params,
+      train_ratio: form.train_ratio
+    })
+    ElMessage.success(`训练完成：测试 MAE ${exp.test_metrics.mae}`)
+    form.name = ''
+    await refreshExperiments()
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  } finally {
+    training.value = false
+  }
+}
+
+async function showDetail(exp: Experiment) {
+  detail.value = await fetchExperiment(exp.experiment_id)
+  detailVisible.value = true
+}
+
+async function activate(exp: Experiment) {
+  try {
+    await activateExperiment(exp.experiment_id)
+    ElMessage.success(`已将「${exp.name}」设为出水浊度预测的当前模型`)
+    await refreshExperiments()
+  } catch {
+    // 错误已由 http 拦截器统一提示（含特征不可用提示）
+  }
+}
+
+async function deactivate() {
+  await deactivateModel()
+  ElMessage.success('已恢复使用内置 mock 模型')
+  await refreshExperiments()
+}
+
+async function remove(exp: Experiment) {
+  try {
+    await ElMessageBox.confirm(`确定删除实验「${exp.name}」？`, '删除确认', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  await deleteExperiment(exp.experiment_id)
+  ElMessage.success('已删除')
+  await refreshExperiments()
+}
+
+function featureLabel(name: string) {
+  return featureCatalog.value.find((f) => f.name === name)?.label ?? name
+}
+
+// 实验列表按测试 MAE 升序（越小越好）便于对比
+const sortedExperiments = computed(() =>
+  [...experiments.value].sort((a, b) => a.test_metrics.mae - b.test_metrics.mae)
+)
+
+const scatterOption = computed<EChartsOption>(() => {
+  const points = detail.value?.scatter ?? []
+  const vals = points.flatMap((p) => [p.actual, p.predicted])
+  const maxVal = vals.length ? Math.max(...vals) * 1.05 : 1
+  return {
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'item', formatter: (p: any) => `实际 ${p.value[0]}<br/>预测 ${p.value[1]}` },
+    grid: { left: 52, right: 24, top: 24, bottom: 44 },
+    xAxis: {
+      type: 'value', name: '实际出水浊度 NTU', min: 0, max: maxVal,
+      nameLocation: 'middle', nameGap: 28, nameTextStyle: { color: '#8da6c9' },
+      axisLabel: { color: '#8da6c9' }, splitLine: { lineStyle: { color: 'rgba(64,158,255,0.1)' } }
+    },
+    yAxis: {
+      type: 'value', name: '预测 NTU', min: 0, max: maxVal,
+      nameTextStyle: { color: '#8da6c9' }, axisLabel: { color: '#8da6c9' },
+      splitLine: { lineStyle: { color: 'rgba(64,158,255,0.1)' } }
+    },
+    series: [
+      {
+        type: 'scatter', symbolSize: 5,
+        data: points.map((p) => [p.actual, p.predicted]),
+        itemStyle: { color: 'rgba(34,211,238,0.5)' }
+      },
+      {
+        // 理想对角线 y=x
+        type: 'line', data: [[0, 0], [maxVal, maxVal]], symbol: 'none',
+        lineStyle: { color: '#facc15', type: 'dashed', width: 1 }, tooltip: { show: false }
+      }
+    ]
+  }
+})
+
+const importanceOption = computed<EChartsOption>(() => {
+  const imp = detail.value?.feature_importance
+  if (!imp) return {}
+  const entries = Object.entries(imp).sort((a, b) => a[1] - b[1])
+  return {
+    backgroundColor: 'transparent',
+    grid: { left: 110, right: 24, top: 10, bottom: 24 },
+    tooltip: { trigger: 'axis' },
+    xAxis: { type: 'value', axisLabel: { color: '#8da6c9' }, splitLine: { lineStyle: { color: 'rgba(64,158,255,0.1)' } } },
+    yAxis: {
+      type: 'category', data: entries.map(([f]) => featureLabel(f)),
+      axisLabel: { color: '#8da6c9' }
+    },
+    series: [
+      {
+        type: 'bar', data: entries.map(([, v]) => v),
+        itemStyle: { color: '#22d3ee', borderRadius: [0, 4, 4, 0] }, barWidth: '60%'
+      }
+    ]
+  }
+})
+</script>
+
+<template>
+  <div v-loading="loading">
+    <el-alert
+      v-if="!loading && !hasDataset"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="尚无训练数据集：请先在「数据中心 → 数据处理」运行清洗流水线生成 train_tabular_forward。"
+      class="no-data-alert"
+    />
+
+    <el-row :gutter="16">
+      <!-- 左：训练配置 -->
+      <el-col :span="9">
+        <div class="glass-card is-static section-card">
+          <h3 class="card-title">训练配置</h3>
+          <el-form label-position="top" :disabled="!hasDataset">
+            <el-form-item label="实验名称（留空自动命名）">
+              <el-input v-model="form.name" placeholder="如 LightGBM-全特征-v1" />
+            </el-form-item>
+
+            <el-form-item label="算法框架">
+              <el-select v-model="form.algorithm" style="width: 100%">
+                <el-option
+                  v-for="algo in algorithms"
+                  :key="algo.name"
+                  :label="algo.label + (algo.is_baseline ? '（基线）' : '')"
+                  :value="algo.name"
+                />
+              </el-select>
+              <div v-if="currentAlgo" class="algo-desc">{{ currentAlgo.description }}</div>
+            </el-form-item>
+
+            <el-form-item label="输入特征">
+              <el-checkbox-group v-model="form.features" class="feature-group">
+                <el-checkbox v-for="f in featureCatalog" :key="f.name" :value="f.name" class="feature-check">
+                  {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
+                </el-checkbox>
+              </el-checkbox-group>
+            </el-form-item>
+
+            <el-form-item :label="`训练集比例：${(form.train_ratio * 100).toFixed(0)}% / 测试 ${((1 - form.train_ratio) * 100).toFixed(0)}%`">
+              <el-slider v-model="form.train_ratio" :min="0.6" :max="0.9" :step="0.05" />
+              <div class="hint-text">按时间顺序切分：前段训练、后段测试，不打乱。</div>
+            </el-form-item>
+
+            <template v-if="currentAlgo?.param_specs.length">
+              <el-divider content-position="left">超参数</el-divider>
+              <el-form-item v-for="spec in currentAlgo.param_specs" :key="spec.name" :label="spec.label">
+                <el-input-number
+                  v-model="form.params[spec.name]"
+                  :min="spec.min ?? undefined"
+                  :max="spec.max ?? undefined"
+                  :step="spec.type === 'float' ? 0.01 : 1"
+                  :precision="spec.type === 'float' ? 3 : 0"
+                  style="width: 100%"
+                />
+              </el-form-item>
+            </template>
+
+            <el-button
+              type="primary"
+              size="large"
+              :icon="VideoPlay"
+              :loading="training"
+              :disabled="!hasDataset"
+              style="width: 100%"
+              @click="train"
+            >
+              {{ training ? '训练中…' : '开始训练' }}
+            </el-button>
+          </el-form>
+        </div>
+      </el-col>
+
+      <!-- 右：实验列表 -->
+      <el-col :span="15">
+        <div class="glass-card is-static section-card">
+          <div class="list-head">
+            <h3 class="card-title list-title">实验对比（按测试 MAE 升序）</h3>
+            <el-button v-if="activeId" size="small" @click="deactivate">恢复内置 mock 模型</el-button>
+          </div>
+          <el-alert
+            type="info"
+            :closable="false"
+            show-icon
+            title="数据不全时各框架的高低仅供参考；待全量数据到位后，固定特征与切分重跑即可公平对比。激活的模型将用于出水浊度预测与加药推荐。"
+            class="compare-hint"
+          />
+          <el-table :data="sortedExperiments" size="small" :empty-text="hasDataset ? '尚无实验，左侧配置后点击开始训练' : '请先生成训练数据'">
+            <el-table-column label="实验" min-width="150">
+              <template #default="{ row }">
+                <div class="exp-name">
+                  {{ row.name }}
+                  <el-tag v-if="row.is_active" type="warning" size="small" effect="dark">当前使用</el-tag>
+                  <el-tag v-if="row.is_baseline" type="info" size="small" effect="plain">基线</el-tag>
+                </div>
+                <div class="exp-sub">{{ row.algorithm_label }} · {{ dayjs(row.created_at).format('MM-DD HH:mm') }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="测试 MAE" width="90" sortable :sort-by="(r:Experiment)=>r.test_metrics.mae">
+              <template #default="{ row }"><span class="metric-cell">{{ row.test_metrics.mae }}</span></template>
+            </el-table-column>
+            <el-table-column label="RMSE" width="80">
+              <template #default="{ row }">{{ row.test_metrics.rmse }}</template>
+            </el-table-column>
+            <el-table-column label="R²" width="80">
+              <template #default="{ row }">{{ row.test_metrics.r2 }}</template>
+            </el-table-column>
+            <el-table-column label="达标率" width="80">
+              <template #default="{ row }">{{ row.test_metrics.within_tolerance_pct }}%</template>
+            </el-table-column>
+            <el-table-column label="操作" width="170" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" :icon="Histogram" @click="showDetail(row)">详情</el-button>
+                <el-button
+                  v-if="!row.is_active"
+                  size="small"
+                  type="primary"
+                  :disabled="row.is_baseline"
+                  @click="activate(row)"
+                >
+                  激活
+                </el-button>
+                <el-button size="small" type="danger" link :icon="Delete" @click="remove(row)" />
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-col>
+    </el-row>
+
+    <!-- 详情抽屉 -->
+    <el-drawer v-model="detailVisible" :title="detail?.name" size="56%" direction="rtl">
+      <template v-if="detail">
+        <el-descriptions :column="2" border size="small" class="detail-desc">
+          <el-descriptions-item label="算法">{{ detail.algorithm_label }}</el-descriptions-item>
+          <el-descriptions-item label="样本">
+            {{ detail.data.used_rows }} 行（剔除 {{ detail.data.dropped_rows }}）
+          </el-descriptions-item>
+          <el-descriptions-item label="训练 / 测试">
+            {{ detail.data.train_rows }} / {{ detail.data.test_rows }}
+          </el-descriptions-item>
+          <el-descriptions-item label="切分时刻">{{ detail.data.split_time }}</el-descriptions-item>
+          <el-descriptions-item label="特征" :span="2">
+            {{ detail.features.map(featureLabel).join('、') }}
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <div class="metric-row">
+          <div class="metric-box">
+            <div class="metric-label">测试 MAE</div>
+            <div class="metric-num metric-value">{{ detail.test_metrics.mae }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">测试 RMSE</div>
+            <div class="metric-num metric-value">{{ detail.test_metrics.rmse }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">R²</div>
+            <div class="metric-num metric-value">{{ detail.test_metrics.r2 }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">达标率(±{{ detail.test_metrics.tolerance_ntu }})</div>
+            <div class="metric-num metric-value">{{ detail.test_metrics.within_tolerance_pct }}%</div>
+          </div>
+        </div>
+
+        <el-alert
+          v-if="detail.blocking_features && detail.blocking_features.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="`该实验用了预测时无法获得的特征（${detail.blocking_features.map(featureLabel).join('、')}），可离线对比但不能激活上线。`"
+          class="block-alert"
+        />
+
+        <h4 class="detail-section-title">预测 vs 实际（测试集，越靠近黄线越准）</h4>
+        <BaseChart :option="scatterOption" height="300px" />
+
+        <template v-if="detail.feature_importance">
+          <h4 class="detail-section-title">特征重要度</h4>
+          <BaseChart :option="importanceOption" height="220px" />
+        </template>
+      </template>
+    </el-drawer>
+  </div>
+</template>
+
+<style scoped>
+.no-data-alert,
+.compare-hint {
+  margin-bottom: 14px;
+}
+
+.section-card {
+  padding: 18px 20px;
+}
+
+.algo-desc {
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+  margin-top: 6px;
+  line-height: 1.6;
+}
+
+.feature-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.feature-unit {
+  color: var(--wq-text-secondary);
+  font-size: 11px;
+  margin-left: 2px;
+}
+
+.hint-text {
+  font-size: 11px;
+  color: var(--wq-text-secondary);
+  margin-top: 4px;
+}
+
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.list-title {
+  margin-bottom: 12px;
+}
+
+.exp-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.exp-sub {
+  font-size: 11px;
+  color: var(--wq-text-secondary);
+}
+
+.metric-cell {
+  color: var(--wq-cyan);
+  font-weight: 700;
+}
+
+.detail-desc {
+  margin-bottom: 16px;
+}
+
+.metric-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.metric-box {
+  text-align: center;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(13, 30, 58, 0.5);
+  border: 1px solid var(--wq-border);
+}
+
+.metric-label {
+  font-size: 11px;
+  color: var(--wq-text-secondary);
+}
+
+.metric-num {
+  font-size: 24px;
+  margin-top: 4px;
+}
+
+.detail-section-title {
+  font-size: 14px;
+  margin: 18px 0 10px;
+}
+
+.block-alert {
+  margin-bottom: 8px;
+}
+</style>

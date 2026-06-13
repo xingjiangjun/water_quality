@@ -33,7 +33,7 @@ const menuItems = [
   { index: '/recommendation/dosage', title: '加药量推荐', icon: MagicStick },
   { index: '/assessment/floc-image', title: '矾花图像评估', icon: PictureRounded },
   { index: '/data', title: '数据中心', icon: Files },
-  { index: '/model/status', title: '模型状态', icon: Cpu },
+  { index: '/model', title: '模型中心', icon: Cpu },
   { index: '/settings', title: '系统设置', icon: Setting }
 ]
 </script>
