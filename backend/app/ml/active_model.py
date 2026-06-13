@@ -54,6 +54,9 @@ def set_active(experiment_id: str, task: str = "turbidity_prediction") -> None:
         raise ValueError(
             "该实验使用了预测时无法获得的特征：" + "、".join(blocking) + "，无法激活上线（仍可用于离线对比）"
         )
+    # 没有投药量这个决策变量，剂量搜索将对投药量不敏感，加药推荐会失灵
+    if "coagulant_dosage_kg_per_kt" not in experiment["features"]:
+        raise ValueError("该实验未包含「折算投药指标」特征，无法用于加药推荐，不能激活上线")
     state = _load()
     state[task] = experiment_id
     _save(state)

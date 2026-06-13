@@ -37,6 +37,8 @@ const form = reactive({
 })
 
 const currentAlgo = computed(() => algorithms.value.find((a) => a.name === form.algorithm))
+const recommendedFeatures = computed(() => featureCatalog.value.filter((f) => f.group !== 'discouraged'))
+const discouragedFeatures = computed(() => featureCatalog.value.filter((f) => f.group === 'discouraged'))
 
 onMounted(async () => {
   try {
@@ -232,10 +234,37 @@ const importanceOption = computed<EChartsOption>(() => {
             </el-form-item>
 
             <el-form-item label="输入特征">
+              <div class="feature-section-hint">
+                以加药推荐为导向：特征须为决策时已知、且在投药量上游、不与其冗余。
+              </div>
               <el-checkbox-group v-model="form.features" class="feature-group">
-                <el-checkbox v-for="f in featureCatalog" :key="f.name" :value="f.name" class="feature-check">
-                  {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
-                </el-checkbox>
+                <div class="feature-block">
+                  <div class="feature-block-title">建议输入</div>
+                  <el-tooltip
+                    v-for="f in recommendedFeatures"
+                    :key="f.name"
+                    :content="f.reason"
+                    placement="right"
+                  >
+                    <el-checkbox :value="f.name" :disabled="f.required" class="feature-check">
+                      {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
+                      <el-tag v-if="f.required" size="small" type="warning" effect="plain" class="req-tag">必选</el-tag>
+                    </el-checkbox>
+                  </el-tooltip>
+                </div>
+                <div class="feature-block">
+                  <div class="feature-block-title discouraged">不建议（会削弱加药推荐）</div>
+                  <el-tooltip
+                    v-for="f in discouragedFeatures"
+                    :key="f.name"
+                    :content="f.reason"
+                    placement="right"
+                  >
+                    <el-checkbox :value="f.name" class="feature-check is-discouraged">
+                      {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
+                    </el-checkbox>
+                  </el-tooltip>
+                </div>
               </el-checkbox-group>
             </el-form-item>
 
@@ -404,10 +433,42 @@ const importanceOption = computed<EChartsOption>(() => {
   line-height: 1.6;
 }
 
+.feature-section-hint {
+  font-size: 11px;
+  color: var(--wq-text-secondary);
+  line-height: 1.6;
+  margin-bottom: 8px;
+}
+
 .feature-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
+}
+
+.feature-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.feature-block-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--wq-cyan);
+  margin-bottom: 2px;
+}
+
+.feature-block-title.discouraged {
+  color: #e6a23c;
+}
+
+.feature-check.is-discouraged {
+  opacity: 0.75;
+}
+
+.req-tag {
+  margin-left: 6px;
 }
 
 .feature-unit {

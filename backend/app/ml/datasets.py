@@ -19,19 +19,34 @@ import pandas as pd
 PROCESSED_DIR = Path("storage/processed")
 TARGET_COLUMN = "target_effluent_turbidity"
 
-# 候选特征定义（label 供前端展示，default 表示默认是否勾选）
+# 候选特征定义。
+# 该模型用于「正向模型 + 剂量搜索」推荐加药指标，特征须满足：
+#   ① 决策时已知 ② 在投药量上游（非其下游结果）③ 不与投药量冗余
+# group：recommended 建议输入 / lever 决策变量(必选) / discouraged 不建议(会削弱加药推荐)
 FEATURE_CATALOG: list[dict[str, Any]] = [
-    {"name": "raw_turbidity", "label": "原水浊度", "unit": "NTU", "default": True},
-    {"name": "raw_temperature", "label": "原水温度(日级)", "unit": "℃", "default": True},
-    {"name": "raw_ph", "label": "原水 pH", "unit": "", "default": True},
-    {"name": "flow_rate", "label": "进水流量", "unit": "m³/h", "default": True},
-    {"name": "coagulant_dosage_kg_per_kt", "label": "折算投药指标", "unit": "kg/kt", "default": True},
-    {"name": "clarifier_turbidity", "label": "澄清池出水浊度", "unit": "NTU", "default": False},
-    {"name": "dosing_index_kg_per_kt", "label": "当期设定指标", "unit": "kg/kt", "default": False},
-    {"name": "pac_pump_rate", "label": "加药泵流量(与投药指标共线)", "unit": "dm³/min", "default": False},
+    {"name": "raw_turbidity", "label": "原水浊度", "unit": "NTU", "default": True,
+     "group": "recommended", "required": False, "reason": "决策时已知的关键上游变量"},
+    {"name": "raw_temperature", "label": "原水温度(日级)", "unit": "℃", "default": True,
+     "group": "recommended", "required": False, "reason": "影响混凝效率，决策时已知"},
+    {"name": "raw_ph", "label": "原水 pH", "unit": "", "default": True,
+     "group": "recommended", "required": False, "reason": "影响最佳混凝区间，决策时已知"},
+    {"name": "flow_rate", "label": "进水流量", "unit": "m³/h", "default": True,
+     "group": "recommended", "required": False, "reason": "决定停留时间与投药换算，决策时已知"},
+    {"name": "coagulant_dosage_kg_per_kt", "label": "折算投药指标", "unit": "kg/kt", "default": True,
+     "group": "lever", "required": True, "reason": "推荐时被搜索的决策变量，正向模型必选"},
+    {"name": "clarifier_turbidity", "label": "澄清池出水浊度", "unit": "NTU", "default": False,
+     "group": "discouraged", "required": False,
+     "reason": "投药的下游结果，加入会让模型忽略投药量、破坏加药推荐"},
+    {"name": "dosing_index_kg_per_kt", "label": "当期设定指标", "unit": "kg/kt", "default": False,
+     "group": "discouraged", "required": False,
+     "reason": "与实际投药量冗余、且为人工设定值，对预测无增益"},
+    {"name": "pac_pump_rate", "label": "加药泵流量", "unit": "dm³/min", "default": False,
+     "group": "discouraged", "required": False,
+     "reason": "与折算投药指标完全共线，信息重复"},
 ]
 
 DEFAULT_FEATURES = [f["name"] for f in FEATURE_CATALOG if f["default"]]
+REQUIRED_FEATURES = [f["name"] for f in FEATURE_CATALOG if f["required"]]
 
 
 def list_datasets() -> list[dict[str, Any]]:

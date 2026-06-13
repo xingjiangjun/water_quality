@@ -21,6 +21,9 @@ export interface FeatureCatalogItem {
   label: string
   unit: string
   default: boolean
+  group: 'recommended' | 'lever' | 'discouraged'
+  required: boolean
+  reason: string
 }
 
 export interface DatasetInfo {
