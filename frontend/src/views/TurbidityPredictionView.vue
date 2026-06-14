@@ -17,8 +17,7 @@ const form = reactive({
   raw_temperature: 27,
   raw_ph: 7.9,
   flow_rate: 1626,
-  pac_pump_rate: 4.5,
-  coagulant_concentration: 0.294
+  coagulant_dosage_kg_per_kt: 42
 })
 
 const loading = ref(false)
@@ -112,27 +111,15 @@ function formatTime(value?: string) {
                 <template #suffix>m³/h</template>
               </el-input-number>
             </el-form-item>
-            <el-form-item label="加药泵流量" required>
-              <el-input-number v-model="form.pac_pump_rate" :min="0" :max="20" :step="0.1" style="width: 100%">
-                <template #suffix>dm³/min</template>
-              </el-input-number>
-            </el-form-item>
-            <el-form-item label="PAC 药液浓度">
-              <el-input-number
-                v-model="form.coagulant_concentration"
-                :min="0.01"
-                :max="2"
-                :step="0.001"
-                :precision="3"
-                style="width: 100%"
-              >
-                <template #suffix>kg/L</template>
+            <el-form-item label="加药指标" required>
+              <el-input-number v-model="form.coagulant_dosage_kg_per_kt" :min="0" :max="200" :step="1" style="width: 100%">
+                <template #suffix>kg/kt</template>
               </el-input-number>
             </el-form-item>
             <el-alert
               type="info"
               :closable="false"
-              title="泵流量为 pac2 口径；后台按 泵流量 × 浓度 ÷ 水量 折算为投药指标 kg/kt 进入模型。"
+              title="加药指标 kg/kt 与模型训练特征、加药推荐输出同口径。若只有泵流量，换算式为 泵流量(dm³/min) × 60 × 浓度(kg/L) ÷ 水量(m³/h) × 1000。"
               class="form-hint"
             />
 
@@ -157,10 +144,6 @@ function formatTime(value?: string) {
                 <div class="meta-row">
                   <span class="meta-label">目标时刻 t + 48 min</span>
                   <span class="meta-value highlight">{{ formatTime(result.target_time) }}</span>
-                </div>
-                <div class="meta-row">
-                  <span class="meta-label">折算投药指标</span>
-                  <span class="meta-value">{{ result.equivalent_dosage_kg_per_kt.toFixed(1) }} kg/kt</span>
                 </div>
                 <div class="meta-row">
                   <span class="meta-label">不确定区间</span>

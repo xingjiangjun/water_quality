@@ -21,7 +21,7 @@
 
 ## POST /predictions/effluent-turbidity
 
-请求（投药输入为泵流量口径）：
+请求（投药输入直接为折算加药指标 kg/kt，与模型训练特征、加药推荐输出同口径）：
 
 ```json
 {
@@ -30,12 +30,11 @@
   "raw_temperature": 27.0,
   "raw_ph": 7.9,
   "flow_rate": 1626.0,
-  "pac_pump_rate": 4.5,
-  "coagulant_concentration": 0.294
+  "coagulant_dosage_kg_per_kt": 42.0
 }
 ```
 
-校验：`raw_turbidity >= 0`，`0 <= raw_ph <= 14`，`0 <= raw_temperature <= 40`，`flow_rate > 0`，`pac_pump_rate >= 0`。
+校验：`raw_turbidity >= 0`，`0 <= raw_ph <= 14`，`0 <= raw_temperature <= 40`，`flow_rate > 0`，`coagulant_dosage_kg_per_kt >= 0`。
 
 响应：
 
@@ -43,9 +42,8 @@
 {
   "sample_time": "2026-01-01T01:00:00",
   "target_time": "2026-01-01T01:48:00",
-  "predicted_effluent_turbidity": 0.387,
-  "equivalent_dosage_kg_per_kt": 48.82,
-  "uncertainty_range": [0.317, 0.484],
+  "predicted_effluent_turbidity": 0.462,
+  "uncertainty_range": [0.38, 0.58],
   "risk_level": "low",
   "model_name": "tabular_turbidity_mock_v1",
   "explanation_items": [
@@ -54,6 +52,8 @@
   "warnings": []
 }
 ```
+
+> 激活了训练模型时，`model_name` 为实验名称，`uncertainty_range` 基于该模型测试集 RMSE。
 
 ## POST /dosage/recommendation
 

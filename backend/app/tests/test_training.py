@@ -42,7 +42,7 @@ def test_train_activate_predict_deactivate_cycle():
         pred = client.post(
             "/api/v1/predictions/effluent-turbidity",
             json={"sample_time": "2026-01-01T01:00:00", "raw_turbidity": 6.5, "raw_temperature": 27,
-                  "raw_ph": 7.9, "flow_rate": 1626, "pac_pump_rate": 4.5},
+                  "raw_ph": 7.9, "flow_rate": 1626, "coagulant_dosage_kg_per_kt": 42},
         ).json()
         assert pred["model_name"] == "测试LGBM"
 
@@ -51,7 +51,7 @@ def test_train_activate_predict_deactivate_cycle():
         pred = client.post(
             "/api/v1/predictions/effluent-turbidity",
             json={"sample_time": "2026-01-01T01:00:00", "raw_turbidity": 6.5, "raw_temperature": 27,
-                  "raw_ph": 7.9, "flow_rate": 1626, "pac_pump_rate": 4.5},
+                  "raw_ph": 7.9, "flow_rate": 1626, "coagulant_dosage_kg_per_kt": 42},
         ).json()
         assert pred["model_name"] == "tabular_turbidity_mock_v1"
     finally:
