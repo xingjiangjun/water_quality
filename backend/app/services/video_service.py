@@ -297,6 +297,116 @@ def extract_frames(
     return {"video_id": video_id, "frame_count": len(frames), "frames": frames}
 
 
+# ---------- 远程抽帧接收（Windows 等其他机器抽帧后上传帧，免传视频） ----------
+
+def _watermark_jpeg(content: bytes, label: str) -> bytes:
+    """在帧右下角烧录时间戳（服务器端做，免去 Windows 字体处理）。失败则返回原图。"""
+    try:
+        import io
+
+        from PIL import Image, ImageDraw, ImageFont
+
+        img = Image.open(io.BytesIO(content)).convert("RGB")
+        draw = ImageDraw.Draw(img)
+        size = max(18, img.width // 42)
+        try:
+            font = ImageFont.truetype(DRAWTEXT_FONT, size)
+        except OSError:
+            font = ImageFont.load_default()
+        box = draw.textbbox((0, 0), label, font=font)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        x, y = img.width - tw - 24, img.height - th - 20
+        draw.rectangle([x - 12, y - 10, x + tw + 12, y + th + 12], fill=(16, 36, 71))
+        draw.text((x, y), label, fill=(230, 241, 255), font=font)
+        out = io.BytesIO()
+        img.save(out, format="JPEG", quality=90)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001 水印失败不应阻断接收
+        return content
+
+
+def ingest_init(
+    name: str,
+    start_time: datetime,
+    interval_seconds: float,
+    camera_id: str | None = None,
+    meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """开始一次远程帧接收会话，返回 video_id。视频留在远程，服务器只存帧。"""
+    if interval_seconds <= 0:
+        raise ValueError("抽帧间隔必须大于 0 秒")
+    meta = meta or {}
+    video_id = f"vid-{uuid.uuid4().hex[:10]}"
+    entry = {
+        "video_id": video_id,
+        "name": name,
+        "path": "",  # 视频在远程机器，不在服务器
+        "source": "ingest",
+        "size_bytes": int(meta.get("size_bytes") or 0),
+        "uploaded_at": datetime.now().isoformat(timespec="seconds"),
+        "guessed_start_time": guess_start_time(name),
+        "frame_count": 0,
+        "start_time": start_time.isoformat(timespec="seconds"),
+        "interval_seconds": interval_seconds,
+        "camera_id": camera_id,
+        "file_deleted": True,  # 原片在远程，不可在服务器重新抽帧
+        "duration_seconds": meta.get("duration_seconds"),
+        "width": meta.get("width"),
+        "height": meta.get("height"),
+        "fps": meta.get("fps", 0),
+    }
+    (FRAMES_DIR / video_id).mkdir(parents=True, exist_ok=True)
+    registry = _load_registry()
+    registry[video_id] = entry
+    _save_registry(registry)
+    return entry
+
+
+def ingest_frame(video_id: str, index: int, content: bytes) -> None:
+    """接收第 index 帧（0 基），按起始时间 + index×间隔计算时刻并烧录水印后保存。"""
+    registry = _load_registry()
+    entry = registry.get(video_id)
+    if entry is None:
+        raise FileNotFoundError("接收会话不存在")
+    start = datetime.fromisoformat(entry["start_time"])
+    image_time = start + timedelta(seconds=index * entry["interval_seconds"])
+    stamped = _watermark_jpeg(content, image_time.strftime("%Y-%m-%d %H:%M:%S"))
+    fname = f"frame_{index + 1:05d}_{image_time.strftime('%Y%m%dT%H%M%S')}.jpg"
+    (FRAMES_DIR / video_id / fname).write_bytes(stamped)
+
+
+def ingest_done(video_id: str) -> dict[str, Any]:
+    """收尾：按已收到的帧文件生成帧元数据，更新注册表帧数。"""
+    registry = _load_registry()
+    entry = registry.get(video_id)
+    if entry is None:
+        raise FileNotFoundError("接收会话不存在")
+    frames_dir = FRAMES_DIR / video_id
+    frames: list[dict[str, Any]] = []
+    for i, path in enumerate(sorted(frames_dir.glob("frame_*.jpg"))):
+        match = re.search(r"_(\d{8}T\d{6})\.jpg$", path.name)
+        image_time = (
+            datetime.strptime(match.group(1), "%Y%m%dT%H%M%S")
+            if match
+            else datetime.fromisoformat(entry["start_time"]) + timedelta(seconds=i * entry["interval_seconds"])
+        )
+        frames.append(
+            {
+                "image_id": f"{video_id}-f{i:05d}",
+                "image_time": image_time.isoformat(timespec="seconds"),
+                "target_time": (image_time + timedelta(minutes=24)).isoformat(timespec="seconds"),
+                "file_name": path.name,
+                "video_id": video_id,
+                "camera_id": entry.get("camera_id"),
+            }
+        )
+    (frames_dir / "frames.json").write_text(json.dumps(frames, ensure_ascii=False, indent=2))
+    entry["frame_count"] = len(frames)
+    registry[video_id] = entry
+    _save_registry(registry)
+    return {"video_id": video_id, "frame_count": len(frames)}
+
+
 def screen_frames(video_id: str) -> dict[str, Any]:
     """对某视频的全部抽帧做质量筛查，结果写回帧元数据。"""
     from app.services import frame_quality

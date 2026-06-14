@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -57,6 +57,53 @@ def screen_frames(video_id: str) -> dict:
     """对该视频全部抽帧做质量筛查（模糊/过曝/过暗检测），结果写回帧元数据。"""
     try:
         return video_service.screen_frames(video_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class IngestInitRequest(BaseModel):
+    name: str = Field(..., description="视频文件名，如 video_20250908_222010.mp4")
+    start_time: datetime = Field(..., description="视频起始时刻")
+    interval_seconds: float = Field(300.0, gt=0, description="抽帧间隔秒")
+    camera_id: str | None = None
+    duration_seconds: float | None = None
+    width: int | None = None
+    height: int | None = None
+    fps: float | None = None
+    size_bytes: int | None = None
+
+
+@router.post("/ingest/init")
+def ingest_init(request: IngestInitRequest) -> dict:
+    """远程抽帧上传：开始一次接收会话（视频留在本地，只上传帧）。"""
+    try:
+        entry = video_service.ingest_init(
+            name=request.name,
+            start_time=request.start_time,
+            interval_seconds=request.interval_seconds,
+            camera_id=request.camera_id,
+            meta=request.model_dump(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"video_id": entry["video_id"]}
+
+
+@router.post("/ingest/{video_id}/frame")
+async def ingest_frame(video_id: str, index: int = Form(...), file: UploadFile = File(...)) -> dict:
+    """上传单帧（0 基序号，服务器据此计算时刻并烧录水印）。"""
+    try:
+        video_service.ingest_frame(video_id, index, await file.read())
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"ok": True}
+
+
+@router.post("/ingest/{video_id}/done")
+def ingest_done(video_id: str) -> dict:
+    """收尾：生成帧元数据并更新帧数。"""
+    try:
+        return video_service.ingest_done(video_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

@@ -100,6 +100,19 @@ cd backend
 - `--screen` 抽帧后顺带质量筛查；`--force` 重抽已处理视频
 - 已抽过的视频默认跳过，可重复运行；处理后无需上传、无需逐个删除
 
+### 视频在另一台机器（如 Windows）
+
+视频挂在自己电脑的硬盘、后端在另一台服务器时，用 `scripts/extract_and_upload.py`
+在视频所在机器上本地抽帧并把帧（很小）自动上传到服务器，免传 GB 级视频：
+
+```bash
+# 在视频所在机器（Windows）执行，需 Python + ffmpeg + pip install requests
+python scripts/extract_and_upload.py --video-dir "D:\floc_videos" \
+    --server http://<服务器局域网IP>:5173 --interval 300 --time-offset -59 --screen
+```
+
+`--server` 指向前端（5173，已开放局域网，自动转发到后端）；时间水印由服务器端烧录。
+
 ## 主要页面
 
 | 路由 | 页面 | 说明 |

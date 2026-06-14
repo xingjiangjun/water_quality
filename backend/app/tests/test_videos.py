@@ -101,3 +101,41 @@ def test_upload_rejects_bad_extension():
 def test_frame_path_traversal_blocked():
     response = client.get("/api/v1/videos/vid-x/frames/..%2F..%2Fsecret.jpg")
     assert response.status_code in (404, 400)
+
+
+def test_remote_ingest_flow():
+    """模拟远程机器抽帧后通过 init/frame/done 上传帧。"""
+    import io
+
+    from PIL import Image
+
+    init = client.post(
+        "/api/v1/videos/ingest/init",
+        json={"name": "video_20990101_000000.mp4", "start_time": "2099-01-01T00:00:00",
+              "interval_seconds": 600, "camera_id": "CAM-T"},
+    )
+    assert init.status_code == 200
+    video_id = init.json()["video_id"]
+
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 240), (20, 20, 20)).save(buf, format="JPEG")
+    frame_bytes = buf.getvalue()
+    for i in range(3):
+        r = client.post(
+            f"/api/v1/videos/ingest/{video_id}/frame",
+            data={"index": i},
+            files={"file": (f"f{i}.jpg", io.BytesIO(frame_bytes), "image/jpeg")},
+        )
+        assert r.status_code == 200
+
+    done = client.post(f"/api/v1/videos/ingest/{video_id}/done").json()
+    assert done["frame_count"] == 3
+
+    frames = client.get(f"/api/v1/videos/{video_id}/frames").json()
+    assert frames[0]["image_time"] == "2099-01-01T00:00:00"
+    # 滞后对齐：τ + 24 min
+    assert frames[0]["target_time"] == "2099-01-01T00:24:00"
+    # 远程视频在注册表里标记为原片不在服务器
+    entry = next(v for v in client.get("/api/v1/videos").json() if v["video_id"] == video_id)
+    assert entry["source"] == "ingest"
+    assert entry["file_deleted"] is True
