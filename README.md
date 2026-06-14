@@ -84,6 +84,22 @@ cd backend
 投药折算（kg/kt = pac2 × 60 × 浓度 ÷ 流量 × 1000，浓度默认 0.294 kg/L）→ t + 48 min 滞后对齐。
 跑完后重启（或直接刷新）后端即可在页面上看到新数据。
 
+## 矾花视频批量抽帧（本地处理，免上传）
+
+GB 级视频不必通过浏览器上传。把硬盘挂到本机后，直接指向视频目录批量抽帧，
+帧落进后端存储，网页「数据中心 → 图像数据处理」立即可见：
+
+```bash
+cd backend
+.venv/bin/python scripts/extract_frames.py --video-dir /挂载点/floc_videos \
+    --interval 300 --camera-id CAM-01 --time-offset -59 --screen
+```
+
+- 视频文件名需形如 `video_20250908_222010`（自动解析起始时间）
+- `--time-offset` 修正相机 OSD 时钟与文件名的时间差（秒）
+- `--screen` 抽帧后顺带质量筛查；`--force` 重抽已处理视频
+- 已抽过的视频默认跳过，可重复运行；处理后无需上传、无需逐个删除
+
 ## 主要页面
 
 | 路由 | 页面 | 说明 |
