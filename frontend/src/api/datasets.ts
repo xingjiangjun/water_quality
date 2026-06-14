@@ -1,6 +1,12 @@
 import http from './http'
 import type { DatasetSchemaResponse, ModelStatus, SensorRecordsResponse } from '@/types/dataset'
-import type { DataFileInfo, PipelineReport, PipelineRunParams, RangeRule } from '@/types/pipeline'
+import type {
+  DataFileInfo,
+  PipelineJobState,
+  PipelineReport,
+  PipelineRunParams,
+  RangeRule
+} from '@/types/pipeline'
 
 export async function fetchDatasetSchema(): Promise<DatasetSchemaResponse> {
   const { data } = await http.get<DatasetSchemaResponse>('/datasets/schema')
@@ -53,8 +59,15 @@ export async function fetchDefaultCleaningRules(): Promise<RangeRule[]> {
   return data
 }
 
-export async function runPipeline(params: PipelineRunParams): Promise<PipelineReport> {
-  const { data } = await http.post<PipelineReport>('/pipeline/run', params, { timeout: 300000 })
+/** 启动后台清洗任务，立即返回任务状态（不阻塞等待完成） */
+export async function startPipeline(params: PipelineRunParams): Promise<PipelineJobState> {
+  const { data } = await http.post<PipelineJobState>('/pipeline/run', params)
+  return data
+}
+
+/** 轮询后台清洗任务状态 */
+export async function fetchPipelineStatus(): Promise<PipelineJobState> {
+  const { data } = await http.get<PipelineJobState>('/pipeline/status')
   return data
 }
 

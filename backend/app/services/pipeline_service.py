@@ -16,6 +16,7 @@ import glob
 import hashlib
 import json
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -336,12 +337,15 @@ def run_pipeline(
     concentration: float = DEFAULT_PAC_CONCENTRATION_KG_PER_L,
     year: int = 2025,
     range_rules: list[dict[str, Any]] | None = None,
+    progress_callback: "Callable[[int, str, str], None] | None" = None,
 ) -> dict[str, Any]:
     steps: list[dict[str, str]] = []
     warnings: list[str] = []
 
     def step(title: str, detail: str) -> None:
         steps.append({"title": title, "detail": detail})
+        if progress_callback:
+            progress_callback(len(steps), title, detail)
 
     files = list_files()
     by_category: dict[str, list[dict]] = {}
@@ -502,3 +506,65 @@ def get_last_run() -> dict[str, Any] | None:
         except (json.JSONDecodeError, OSError):
             return None
     return None
+
+
+# ---------- 后台任务：清洗在后端独立运行，前端切走切回不受影响 ----------
+
+_job_lock = threading.Lock()
+_job_state: dict[str, Any] = {
+    "status": "idle",  # idle / running / done / error
+    "started_at": None,
+    "finished_at": None,
+    "progress": None,  # {index, title, detail}
+    "report": None,
+    "error": None,
+}
+
+
+def get_job_state() -> dict[str, Any]:
+    with _job_lock:
+        return dict(_job_state)
+
+
+def start_pipeline_job(
+    lag_minutes: int = EFFLUENT_LAG_MINUTES,
+    concentration: float = DEFAULT_PAC_CONCENTRATION_KG_PER_L,
+    year: int = 2025,
+    range_rules: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """启动后台清洗任务。已有任务在跑时不重复启动，直接返回当前状态。"""
+    with _job_lock:
+        if _job_state["status"] == "running":
+            return dict(_job_state)
+        _job_state.update(
+            status="running",
+            started_at=datetime.now().isoformat(timespec="seconds"),
+            finished_at=None,
+            progress={"index": 0, "title": "准备中", "detail": ""},
+            report=None,
+            error=None,
+        )
+
+    def _on_step(index: int, title: str, detail: str) -> None:
+        with _job_lock:
+            _job_state["progress"] = {"index": index, "title": title, "detail": detail}
+
+    def _run() -> None:
+        try:
+            report = run_pipeline(lag_minutes, concentration, year, range_rules, progress_callback=_on_step)
+            with _job_lock:
+                _job_state.update(
+                    status="done",
+                    finished_at=datetime.now().isoformat(timespec="seconds"),
+                    report=report,
+                )
+        except Exception as exc:  # noqa: BLE001 后台任务需捕获一切，写入状态供前端读取
+            with _job_lock:
+                _job_state.update(
+                    status="error",
+                    finished_at=datetime.now().isoformat(timespec="seconds"),
+                    error=str(exc),
+                )
+
+    threading.Thread(target=_run, daemon=True).start()
+    return get_job_state()

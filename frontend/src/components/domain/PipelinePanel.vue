@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
-import { Delete, Download, UploadFilled, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Download, Loading, UploadFilled, VideoPlay } from '@element-plus/icons-vue'
 import StatCard from '@/components/common/StatCard.vue'
 import {
   deleteDataFile,
   exportUrl,
   fetchDefaultCleaningRules,
   fetchLastRun,
+  fetchPipelineStatus,
   listDataFiles,
-  runPipeline,
+  startPipeline,
   uploadDataFile
 } from '@/api/datasets'
 import type { DataFileInfo, PipelineReport, RangeRule } from '@/types/pipeline'
@@ -27,25 +28,73 @@ const files = ref<DataFileInfo[]>([])
 const report = ref<PipelineReport | null>(null)
 const loadingFiles = ref(true)
 const running = ref(false)
+const progress = ref<{ index: number; title: string; detail: string } | null>(null)
 
 const params = reactive({ lag_minutes: 48, concentration: 0.294, year: 2025 })
 const rangeRules = ref<RangeRule[]>([])
 
+// 轮询后台任务状态：切换页面/刷新后回到本页会自动续上正在运行的任务
+let pollTimer: number | null = null
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+async function pollStatus() {
+  const state = await fetchPipelineStatus()
+  if (state.status === 'running') {
+    running.value = true
+    progress.value = state.progress
+  } else if (state.status === 'done') {
+    running.value = false
+    progress.value = null
+    stopPolling()
+    if (state.report) {
+      report.value = state.report
+      await refreshFiles()
+    }
+  } else if (state.status === 'error') {
+    running.value = false
+    progress.value = null
+    stopPolling()
+    ElMessage.error(`清洗任务失败：${state.error}`)
+  }
+}
+
+function startPolling() {
+  stopPolling()
+  pollTimer = window.setInterval(() => {
+    pollStatus().catch(() => {})
+  }, 1500)
+}
+
 onMounted(async () => {
   try {
-    const [fileList, lastRun, defaultRules] = await Promise.all([
+    const [fileList, lastRun, defaultRules, status] = await Promise.all([
       listDataFiles(),
       fetchLastRun(),
-      fetchDefaultCleaningRules()
+      fetchDefaultCleaningRules(),
+      fetchPipelineStatus()
     ])
     files.value = fileList
     // 上次运行用过的规则优先，便于在上次基础上微调
     rangeRules.value = lastRun?.params.range_rules?.length ? lastRun.params.range_rules : defaultRules
     report.value = lastRun
+    // 若后台仍有任务在跑，自动续上进度（页面切走又切回的关键）
+    if (status.status === 'running') {
+      running.value = true
+      progress.value = status.progress
+      startPolling()
+    }
   } finally {
     loadingFiles.value = false
   }
 })
+
+onBeforeUnmount(stopPolling)
 
 const filesByCategory = computed(() => {
   const map: Record<string, DataFileInfo[]> = {}
@@ -101,14 +150,14 @@ async function handleDelete(file: DataFileInfo) {
 }
 
 async function run() {
-  running.value = true
   try {
-    report.value = await runPipeline({ ...params, range_rules: rangeRules.value })
-    ElMessage.success('数据清洗流水线执行完成')
+    const state = await startPipeline({ ...params, range_rules: rangeRules.value })
+    running.value = true
+    progress.value = state.progress
+    ElMessage.success('清洗任务已在后台启动，可自由切换页面，完成后自动显示结果')
+    startPolling()
   } catch {
     // 错误已由 http 拦截器统一提示
-  } finally {
-    running.value = false
   }
 }
 
@@ -272,15 +321,20 @@ const statCards = computed(() => {
             size="large"
             :icon="VideoPlay"
             :loading="running"
-            :disabled="missingCategories.length > 0"
+            :disabled="missingCategories.length > 0 || running"
             style="width: 100%"
             @click="run"
           >
-            {{ running ? '正在清洗对齐…' : '运行数据清洗流水线' }}
+            {{ running ? '后台清洗中…' : '运行数据清洗流水线' }}
           </el-button>
+          <div v-if="running && progress" class="progress-banner">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            正在执行：{{ progress.title }}
+            <span v-if="progress.detail" class="progress-detail">— {{ progress.detail }}</span>
+          </div>
           <div class="run-note">
-            内置默认规则：零值剔除（浊度/pH 非正值）、卡值剔除（浊度连续 30 分钟不变）；
-            区间规则可调可开关，超出 [下限, 上限] 的行将被剔除。极值点/突变点处理规则后续在此扩展。
+            清洗任务在后端独立运行，可自由切换页面或刷新，完成后回到本页自动显示结果。
+            内置默认规则：零值剔除、卡值剔除（浊度连续 30 分钟不变）；区间规则可调可开关。
           </div>
         </div>
 
@@ -455,6 +509,23 @@ const statCards = computed(() => {
 }
 
 .rule-tilde {
+  color: var(--wq-text-secondary);
+}
+
+.progress-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(34, 211, 238, 0.08);
+  border: 1px solid var(--wq-border-strong);
+  font-size: 12px;
+  color: var(--wq-cyan);
+}
+
+.progress-detail {
   color: var(--wq-text-secondary);
 }
 

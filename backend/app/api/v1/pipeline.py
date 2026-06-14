@@ -28,18 +28,23 @@ class PipelineRunRequest(BaseModel):
 
 @router.post("/run")
 def run_pipeline(request: PipelineRunRequest) -> dict:
-    """执行表格数据清洗流水线：解析 → 合并 → 换算 → 清洗 → 滞后对齐 → 输出。"""
-    try:
-        return pipeline_service.run_pipeline(
-            lag_minutes=request.lag_minutes,
-            concentration=request.concentration,
-            year=request.year,
-            range_rules=[r.model_dump() for r in request.range_rules] if request.range_rules else None,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 解析水厂导出文件可能出现各种格式问题
-        raise HTTPException(status_code=500, detail=f"流水线执行失败：{exc}") from exc
+    """启动后台清洗任务（解析→合并→换算→清洗→滞后对齐→输出）。
+
+    任务在后端独立运行，立即返回当前状态；前端通过 /pipeline/status 轮询进度，
+    切换页面或刷新都不影响任务执行。
+    """
+    return pipeline_service.start_pipeline_job(
+        lag_minutes=request.lag_minutes,
+        concentration=request.concentration,
+        year=request.year,
+        range_rules=[r.model_dump() for r in request.range_rules] if request.range_rules else None,
+    )
+
+
+@router.get("/status")
+def get_pipeline_status() -> dict:
+    """返回后台清洗任务状态（idle/running/done/error）及进度/结果。"""
+    return pipeline_service.get_job_state()
 
 
 @router.get("/cleaning-rules")

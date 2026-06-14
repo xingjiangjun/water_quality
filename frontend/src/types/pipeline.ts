@@ -59,3 +59,12 @@ export interface PipelineRunParams {
   year: number
   range_rules: RangeRule[]
 }
+
+export interface PipelineJobState {
+  status: 'idle' | 'running' | 'done' | 'error'
+  started_at: string | null
+  finished_at: string | null
+  progress: { index: number; title: string; detail: string } | null
+  report: PipelineReport | null
+  error: string | null
+}
