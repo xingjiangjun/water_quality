@@ -37,8 +37,8 @@ const form = reactive({
 })
 
 const currentAlgo = computed(() => algorithms.value.find((a) => a.name === form.algorithm))
-const recommendedFeatures = computed(() => featureCatalog.value.filter((f) => f.group !== 'discouraged'))
-const discouragedFeatures = computed(() => featureCatalog.value.filter((f) => f.group === 'discouraged'))
+// 固定使用默认特征（与预测页输入口径一致，保证训练出的模型可激活上线）
+const usedFeatures = computed(() => featureCatalog.value.filter((f) => f.default))
 
 onMounted(async () => {
   try {
@@ -75,10 +75,6 @@ async function refreshExperiments() {
 }
 
 async function train() {
-  if (form.features.length === 0) {
-    ElMessage.warning('请至少选择一个特征')
-    return
-  }
   training.value = true
   try {
     const exp = await runExperiment({
@@ -234,38 +230,12 @@ const importanceOption = computed<EChartsOption>(() => {
             </el-form-item>
 
             <el-form-item label="输入特征">
-              <div class="feature-section-hint">
-                以加药推荐为导向：特征须为决策时已知、且在投药量上游、不与其冗余。
+              <div class="feature-list">
+                <el-tag v-for="f in usedFeatures" :key="f.name" size="small" effect="plain" class="feature-tag">
+                  {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
+                </el-tag>
               </div>
-              <el-checkbox-group v-model="form.features" class="feature-group">
-                <div class="feature-block">
-                  <div class="feature-block-title">建议输入</div>
-                  <el-tooltip
-                    v-for="f in recommendedFeatures"
-                    :key="f.name"
-                    :content="f.reason"
-                    placement="right"
-                  >
-                    <el-checkbox :value="f.name" :disabled="f.required" class="feature-check">
-                      {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
-                      <el-tag v-if="f.required" size="small" type="warning" effect="plain" class="req-tag">必选</el-tag>
-                    </el-checkbox>
-                  </el-tooltip>
-                </div>
-                <div class="feature-block">
-                  <div class="feature-block-title discouraged">不建议（会削弱加药推荐）</div>
-                  <el-tooltip
-                    v-for="f in discouragedFeatures"
-                    :key="f.name"
-                    :content="f.reason"
-                    placement="right"
-                  >
-                    <el-checkbox :value="f.name" class="feature-check is-discouraged">
-                      {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
-                    </el-checkbox>
-                  </el-tooltip>
-                </div>
-              </el-checkbox-group>
+              <div class="feature-fixed-hint">固定使用上述特征，与出水浊度预测页输入口径一致。</div>
             </el-form-item>
 
             <el-form-item :label="`训练集比例：${(form.train_ratio * 100).toFixed(0)}% / 测试 ${((1 - form.train_ratio) * 100).toFixed(0)}%`">
@@ -433,42 +403,20 @@ const importanceOption = computed<EChartsOption>(() => {
   line-height: 1.6;
 }
 
-.feature-section-hint {
+.feature-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.feature-tag {
+  font-size: 12px;
+}
+
+.feature-fixed-hint {
   font-size: 11px;
   color: var(--wq-text-secondary);
-  line-height: 1.6;
-  margin-bottom: 8px;
-}
-
-.feature-group {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.feature-block {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.feature-block-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--wq-cyan);
-  margin-bottom: 2px;
-}
-
-.feature-block-title.discouraged {
-  color: #e6a23c;
-}
-
-.feature-check.is-discouraged {
-  opacity: 0.75;
-}
-
-.req-tag {
-  margin-left: 6px;
+  margin-top: 8px;
 }
 
 .feature-unit {

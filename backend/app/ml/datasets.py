@@ -42,7 +42,7 @@ FEATURE_CATALOG: list[dict[str, Any]] = [
      "reason": "与实际投药量冗余、且为人工设定值，对预测无增益"},
     {"name": "pac_pump_rate", "label": "加药泵流量", "unit": "dm³/min", "default": False,
      "group": "discouraged", "required": False,
-     "reason": "与折算投药指标完全共线，信息重复"},
+     "reason": "泵流量×浓度÷进水流量=折算投药指标；已选进水流量和投药指标后它不含新信息"},
 ]
 
 DEFAULT_FEATURES = [f["name"] for f in FEATURE_CATALOG if f["default"]]
