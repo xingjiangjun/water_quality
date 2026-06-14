@@ -39,8 +39,22 @@ const uploading = ref(false)
 const uploadPercent = ref(0)
 const extracting = ref('')
 
+// 视频表分页（默认 10/页）
+const videoPage = ref(1)
+const videoPageSize = ref(10)
+const pagedVideos = computed(() =>
+  videos.value.slice((videoPage.value - 1) * videoPageSize.value, videoPage.value * videoPageSize.value)
+)
+
 const selectedVideo = ref<VideoInfo | null>(null)
 const frames = ref<FrameInfo[]>([])
+
+// 帧网格分页（默认 10/页）
+const framePage = ref(1)
+const framePageSize = 10
+const pagedFrames = computed(() =>
+  frames.value.slice((framePage.value - 1) * framePageSize, framePage.value * framePageSize)
+)
 const framesLoading = ref(false)
 
 const extractDialog = ref(false)
@@ -113,6 +127,7 @@ async function runExtract() {
 
 async function showFrames(video: VideoInfo) {
   selectedVideo.value = video
+  framePage.value = 1
   framesLoading.value = true
   try {
     frames.value = await listFrames(video.video_id)
@@ -262,7 +277,7 @@ function formatSize(bytes: number) {
         />
       </el-upload>
 
-      <el-table :data="videos" size="small" class="video-table">
+      <el-table :data="pagedVideos" size="small" class="video-table">
         <el-table-column prop="name" label="文件名" min-width="220" />
         <el-table-column label="时长" width="90">
           <template #default="{ row }">{{ formatDuration(row.duration_seconds) }}</template>
@@ -331,6 +346,16 @@ function formatSize(bytes: number) {
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination
+        v-if="videos.length > videoPageSize"
+        v-model:current-page="videoPage"
+        v-model:page-size="videoPageSize"
+        :total="videos.length"
+        :page-sizes="[10, 20, 50, 100]"
+        layout="total, sizes, prev, pager, next, jumper"
+        size="small"
+        class="table-pagination"
+      />
     </div>
 
     <div v-if="selectedVideo" class="glass-card is-static section-card" v-loading="framesLoading">
@@ -349,7 +374,12 @@ function formatSize(bytes: number) {
         </div>
       </div>
       <div class="frame-grid">
-        <div v-for="(frame, index) in frames" :key="frame.image_id" class="frame-item" @click="openPreview(index)">
+        <div
+          v-for="(frame, index) in pagedFrames"
+          :key="frame.image_id"
+          class="frame-item"
+          @click="openPreview((framePage - 1) * framePageSize + index)"
+        >
           <el-image :src="frameUrl(frame.video_id, frame.file_name)" fit="cover" lazy class="frame-image" />
           <el-tag
             v-if="frame.quality_label"
@@ -366,6 +396,15 @@ function formatSize(bytes: number) {
           </div>
         </div>
       </div>
+      <el-pagination
+        v-if="frames.length > framePageSize"
+        v-model:current-page="framePage"
+        :page-size="framePageSize"
+        :total="frames.length"
+        layout="total, prev, pager, next"
+        size="small"
+        class="table-pagination"
+      />
     </div>
 
     <el-dialog v-model="previewVisible" width="68%" top="4vh" :show-close="true" class="frame-dialog">
@@ -513,6 +552,11 @@ function formatSize(bytes: number) {
 
 .video-table {
   margin-top: 14px;
+}
+
+.table-pagination {
+  margin-top: 14px;
+  justify-content: flex-end;
 }
 
 .muted {
