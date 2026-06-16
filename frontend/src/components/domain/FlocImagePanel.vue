@@ -337,7 +337,7 @@ function formatSize(bytes: number) {
         type="info"
         :closable="false"
         show-icon
-        title="对合格帧提取矾花特征（数量/面积/直径/纹理/边缘等），按帧时刻 τ 对齐 τ + 24 min 出水浊度，生成图像训练集。需先在「数据处理」生成 merged_sensor（出水浊度来源）。"
+        title="对合格帧提取矾花特征（数量/面积/直径/纹理/边缘等），按帧时刻 τ 对齐 τ + 24 min 出水浊度，生成图像训练集。出水浊度标签直接取自水质表，不依赖投药量表——水质表覆盖时段越长，可用样本越多。"
         class="hint-alert"
       />
       <div v-if="imageRunning && imageProgress" class="feat-progress">
