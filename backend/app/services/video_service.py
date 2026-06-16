@@ -176,13 +176,19 @@ def list_videos() -> list[dict[str, Any]]:
     return sorted(_load_registry().values(), key=lambda v: v["name"])
 
 
+def _remove_video_file(path: str) -> None:
+    """删除原片文件；远程上传视频 path 为空，跳过（避免空路径误删当前目录）。"""
+    if path and Path(path).is_file():
+        Path(path).unlink(missing_ok=True)
+
+
 def delete_video(video_id: str) -> str:
     """全部删除：原片 + 全部抽帧 + 注册记录。"""
     registry = _load_registry()
     entry = registry.pop(video_id, None)
     if entry is None:
         raise FileNotFoundError("视频不存在或已删除")
-    Path(entry["path"]).unlink(missing_ok=True)
+    _remove_video_file(entry.get("path", ""))
     shutil.rmtree(FRAMES_DIR / video_id, ignore_errors=True)
     _save_registry(registry)
     return entry["name"]
@@ -196,7 +202,7 @@ def delete_video_file_only(video_id: str) -> str:
         raise FileNotFoundError("视频不存在或已删除")
     if entry.get("frame_count", 0) == 0:
         raise ValueError("该视频还没有抽帧，仅删原片会导致数据全部丢失；请先抽帧或使用「全部删除」")
-    Path(entry["path"]).unlink(missing_ok=True)
+    _remove_video_file(entry.get("path", ""))
     entry["file_deleted"] = True
     registry[video_id] = entry
     _save_registry(registry)

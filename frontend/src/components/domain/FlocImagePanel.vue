@@ -350,22 +350,45 @@ function formatSize(bytes: number) {
           class="feat-progress-bar"
         />
       </div>
-      <div v-if="imageReport" class="feat-stats">
-        <div class="feat-stat"><div class="feat-stat-num metric-value">{{ imageReport.stats.extracted_features }}</div><div class="feat-stat-label">提特征帧数</div></div>
-        <div class="feat-stat"><div class="feat-stat-num metric-value">{{ imageReport.stats.train_rows }}</div><div class="feat-stat-label">训练样本（含标签）</div></div>
-        <div class="feat-stat">
-          <div class="feat-stat-num metric-value">{{ imageReport.stats.turbidity_mean ?? '—' }}</div>
-          <div class="feat-stat-label">标签出水浊度均值 NTU</div>
-        </div>
-        <div class="feat-stat feat-stat-wide">
-          <div class="feat-stat-range">
-            {{ imageReport.stats.label_start ? dayjs(imageReport.stats.label_start).format('MM-DD HH:mm') : '—' }}
-            ~
-            {{ imageReport.stats.label_end ? dayjs(imageReport.stats.label_end).format('MM-DD HH:mm') : '—' }}
+      <template v-if="imageReport">
+        <!-- 处理前后对比漏斗：总帧 → 质量合格 → 有标签训练样本 -->
+        <div class="funnel">
+          <div class="funnel-stage">
+            <div class="funnel-num metric-value">{{ imageReport.stats.total_frames }}</div>
+            <div class="funnel-label">抽帧总数</div>
           </div>
-          <div class="feat-stat-label">标签时段（受出水浊度数据覆盖限制）</div>
+          <div class="funnel-arrow">
+            <span class="funnel-drop">− {{ imageReport.stats.screening_removed }}</span>
+            <span class="funnel-reason">质量筛查剔除</span>
+          </div>
+          <div class="funnel-stage">
+            <div class="funnel-num metric-value">{{ imageReport.stats.passed_frames }}</div>
+            <div class="funnel-label">质量合格帧</div>
+          </div>
+          <div class="funnel-arrow">
+            <span class="funnel-drop">− {{ imageReport.stats.unlabeled }}</span>
+            <span class="funnel-reason">无出水浊度标签</span>
+          </div>
+          <div class="funnel-stage funnel-final">
+            <div class="funnel-num metric-value">{{ imageReport.stats.train_rows }}</div>
+            <div class="funnel-label">训练样本</div>
+          </div>
         </div>
-      </div>
+
+        <div class="feat-detail">
+          <span v-if="Object.keys(imageReport.stats.screening_breakdown).length">
+            筛查剔除明细：{{ Object.entries(imageReport.stats.screening_breakdown).map(([k, v]) => `${k} ${v}`).join('、') }}
+          </span>
+          <span class="feat-detail-sep">|</span>
+          标签时段
+          {{ imageReport.stats.label_start ? dayjs(imageReport.stats.label_start).format('MM-DD HH:mm') : '—' }}
+          ~
+          {{ imageReport.stats.label_end ? dayjs(imageReport.stats.label_end).format('MM-DD HH:mm') : '—' }}
+          （受出水浊度数据覆盖限制）
+          <span class="feat-detail-sep">|</span>
+          标签出水浊度均值 {{ imageReport.stats.turbidity_mean ?? '—' }} NTU
+        </div>
+      </template>
     </div>
 
     <div class="glass-card is-static section-card" v-loading="loading">
@@ -689,35 +712,71 @@ function formatSize(bytes: number) {
   max-width: 320px;
 }
 
-.feat-stats {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
+.funnel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.feat-stat {
-  padding: 14px 16px;
+.funnel-stage {
+  min-width: 130px;
+  padding: 16px 20px;
   border-radius: 10px;
   background: rgba(13, 30, 58, 0.5);
   border: 1px solid var(--wq-border);
   text-align: center;
 }
 
-.feat-stat-num {
-  font-size: 26px;
+.funnel-stage.funnel-final {
+  border-color: rgba(74, 222, 128, 0.5);
+  box-shadow: 0 0 16px rgba(74, 222, 128, 0.12);
 }
 
-.feat-stat-range {
-  font-size: 15px;
-  font-family: monospace;
-  color: var(--wq-cyan);
-  margin-top: 4px;
+.funnel-num {
+  font-size: 30px;
 }
 
-.feat-stat-label {
-  font-size: 11px;
+.funnel-label {
+  font-size: 12px;
   color: var(--wq-text-secondary);
   margin-top: 4px;
+}
+
+.funnel-arrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #e6a23c;
+  font-size: 12px;
+}
+
+.funnel-drop {
+  font-weight: 700;
+}
+
+.funnel-reason {
+  font-size: 10px;
+  color: var(--wq-text-secondary);
+}
+
+.funnel-arrow::after {
+  content: '→';
+  color: var(--wq-text-secondary);
+  font-size: 16px;
+}
+
+.feat-detail {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+  text-align: center;
+}
+
+.feat-detail-sep {
+  margin: 0 8px;
+  opacity: 0.4;
 }
 
 .video-upload :deep(.el-upload-dragger) {

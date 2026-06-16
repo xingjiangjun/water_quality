@@ -49,7 +49,8 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
     videos = video_service.list_videos()
     n_videos = len(videos)
     rows: list[dict[str, Any]] = []
-    total_passed = extracted = labeled = 0
+    total_frames = total_passed = extracted = labeled = 0
+    failed_labels: dict[str, int] = {}
 
     for vi, v in enumerate(videos):
         vid = v["video_id"]
@@ -59,7 +60,11 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
         frames = json.loads(frames_path.read_text())
         changed = False
         for fr in frames:
+            total_frames += 1
             if not fr.get("quality_passed"):
+                # 统计质量筛查剔除的原因（模糊/过曝/过暗等）
+                label = fr.get("quality_label", "未筛查")
+                failed_labels[label] = failed_labels.get(label, 0) + 1
                 continue
             total_passed += 1
             if "features" not in fr:
@@ -98,8 +103,12 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
     report = {
         "run_time": datetime.now().isoformat(timespec="seconds"),
         "stats": {
+            "total_frames": total_frames,
+            "screening_removed": total_frames - total_passed,
+            "screening_breakdown": failed_labels,
             "passed_frames": total_passed,
             "extracted_features": extracted,
+            "unlabeled": total_passed - labeled,  # 合格但无 τ+24min 出水浊度
             "labeled_samples": labeled,
             "train_rows": int(len(df)),
             "label_start": str(df["target_time"].min()) if len(df) else None,

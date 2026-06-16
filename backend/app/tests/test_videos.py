@@ -139,3 +139,6 @@ def test_remote_ingest_flow():
     entry = next(v for v in client.get("/api/v1/videos").json() if v["video_id"] == video_id)
     assert entry["source"] == "ingest"
     assert entry["file_deleted"] is True
+
+    # 删除远程上传视频（path 为空）不应 500（回归测试）
+    assert client.delete(f"/api/v1/videos/{video_id}").status_code == 200

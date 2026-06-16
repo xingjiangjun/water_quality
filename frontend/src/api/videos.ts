@@ -66,8 +66,12 @@ export function frameUrl(videoId: string, fileName: string): string {
 export interface ImagePipelineReport {
   run_time: string
   stats: {
+    total_frames: number
+    screening_removed: number
+    screening_breakdown: Record<string, number>
     passed_frames: number
     extracted_features: number
+    unlabeled: number
     labeled_samples: number
     train_rows: number
     label_start: string | null
