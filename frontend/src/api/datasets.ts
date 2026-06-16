@@ -1,5 +1,5 @@
 import http from './http'
-import type { DatasetSchemaResponse, ModelStatus, SensorRecordsResponse } from '@/types/dataset'
+import type { DatasetSchemaResponse, ModelStatusResponse, SensorRecordsResponse } from '@/types/dataset'
 import type {
   DataFileInfo,
   PipelineJobState,
@@ -20,16 +20,8 @@ export async function fetchMockSensorRecords(limit = 96): Promise<SensorRecordsR
   return data
 }
 
-export async function fetchModelStatus(): Promise<ModelStatus[]> {
-  const { data } = await http.get<ModelStatus[]>('/models/status')
-  return data
-}
-
-export async function setActiveModel(task: string, modelName: string): Promise<ModelStatus[]> {
-  const { data } = await http.put<ModelStatus[]>('/models/active', {
-    task,
-    model_name: modelName
-  })
+export async function fetchModelStatus(): Promise<ModelStatusResponse> {
+  const { data } = await http.get<ModelStatusResponse>('/models/status')
   return data
 }
 

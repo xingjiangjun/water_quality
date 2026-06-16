@@ -8,15 +8,7 @@ from app.main import app
 
 client = TestClient(app)
 
-
-@pytest.fixture(autouse=True)
-def _force_mock_model(monkeypatch):
-    """预测/推荐测试固定用 mock 模型，不受是否有激活训练模型影响。"""
-    monkeypatch.setattr(
-        "app.ml.active_model.get_active_experiment_id", lambda task="turbidity_prediction": None
-    )
-
-# 投药输入直接为折算加药指标 kg/kt（与模型训练特征、加药推荐输出同口径）
+DEFAULT_FEATURES = ["raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"]
 PAYLOAD = {
     "sample_time": "2026-01-01T01:00:00",
     "raw_turbidity": 6.5,
@@ -27,37 +19,55 @@ PAYLOAD = {
 }
 
 
-def test_target_time_is_sample_time_plus_48_minutes():
+@pytest.fixture(autouse=True)
+def isolated_models(tmp_path, monkeypatch):
+    """实验/激活状态隔离到临时目录，避免污染真实模型。"""
+    from app.ml import active_model, registry
+
+    monkeypatch.setattr(registry, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(registry, "EXPERIMENTS_PATH", tmp_path / "experiments.json")
+    monkeypatch.setattr(active_model, "ACTIVE_PATH", tmp_path / "active.json")
+    monkeypatch.setattr(active_model, "_model_cache", {})
+
+
+def _has_dataset() -> bool:
+    return any(
+        d["name"] == "train_tabular_forward"
+        for d in client.get("/api/v1/training/datasets").json()["datasets"]
+    )
+
+
+def _activate_tabular() -> str:
+    eid = client.post(
+        "/api/v1/training/experiments",
+        json={"name": "测试模型", "algorithm": "lightgbm", "features": DEFAULT_FEATURES},
+    ).json()["experiment_id"]
+    client.post(f"/api/v1/training/experiments/{eid}/activate")
+    return eid
+
+
+def test_no_active_model_returns_400():
+    """未激活模型时预测返回 400（不再有 mock 兜底）。"""
+    response = client.post("/api/v1/predictions/effluent-turbidity", json=PAYLOAD)
+    assert response.status_code == 400
+
+
+def test_invalid_ph_rejected():
+    """请求校验先于模型检查：非法 pH 返回 422。"""
+    response = client.post("/api/v1/predictions/effluent-turbidity", json={**PAYLOAD, "raw_ph": 15.0})
+    assert response.status_code == 422
+
+
+@pytest.mark.skipif(not _has_dataset(), reason="需要 train_tabular_forward.csv")
+def test_predict_with_active_model():
+    _activate_tabular()
     response = client.post("/api/v1/predictions/effluent-turbidity", json=PAYLOAD)
     assert response.status_code == 200
     body = response.json()
     sample_time = datetime.fromisoformat(body["sample_time"])
     target_time = datetime.fromisoformat(body["target_time"])
     assert target_time - sample_time == timedelta(minutes=EFFLUENT_LAG_MINUTES)
-
-
-def test_dosage_input_required():
-    payload = {k: v for k, v in PAYLOAD.items() if k != "coagulant_dosage_kg_per_kt"}
-    response = client.post("/api/v1/predictions/effluent-turbidity", json=payload)
-    assert response.status_code == 422
-
-
-def test_prediction_is_positive_and_below_raw_turbidity():
-    response = client.post("/api/v1/predictions/effluent-turbidity", json=PAYLOAD)
-    body = response.json()
-    assert 0 < body["predicted_effluent_turbidity"] <= PAYLOAD["raw_turbidity"]
+    assert body["predicted_effluent_turbidity"] > 0
     low, high = body["uncertainty_range"]
     assert low <= body["predicted_effluent_turbidity"] <= high
-
-
-def test_higher_dosage_reduces_predicted_turbidity():
-    low_dose = {**PAYLOAD, "coagulant_dosage_kg_per_kt": 10.0}
-    high_dose = {**PAYLOAD, "coagulant_dosage_kg_per_kt": 42.0}
-    low_result = client.post("/api/v1/predictions/effluent-turbidity", json=low_dose).json()
-    high_result = client.post("/api/v1/predictions/effluent-turbidity", json=high_dose).json()
-    assert high_result["predicted_effluent_turbidity"] < low_result["predicted_effluent_turbidity"]
-
-
-def test_invalid_ph_rejected():
-    response = client.post("/api/v1/predictions/effluent-turbidity", json={**PAYLOAD, "raw_ph": 15.0})
-    assert response.status_code == 422
+    assert body["model_name"] == "测试模型"

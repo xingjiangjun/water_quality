@@ -1,12 +1,24 @@
 from datetime import timedelta
 
+from fastapi import HTTPException
+
 from app.core.constants import EFFLUENT_LAG_MINUTES
 from app.core.units import kg_per_kt_to_pump_rate
+from app.ml import active_model, registry
 from app.schemas.dosage import DosageRecommendationRequest, DosageRecommendationResponse
 from app.services.mock_models import dosage_optimizer
 
 
 def recommend_dosage(request: DosageRecommendationRequest) -> DosageRecommendationResponse:
+    # 加药推荐复用出水浊度正向模型，须先激活一个表格模型
+    active_id = active_model.get_active_experiment_id("turbidity_prediction")
+    exp = registry.get_experiment(active_id) if active_id else None
+    if exp is None:
+        raise HTTPException(
+            status_code=400,
+            detail="尚未激活出水浊度模型：加药推荐依赖正向模型，请先在「模型训练」训练并激活一个表格模型",
+        )
+
     result = dosage_optimizer.recommend_dosage(
         raw_turbidity=request.raw_turbidity,
         raw_temperature=request.raw_temperature,
@@ -17,6 +29,7 @@ def recommend_dosage(request: DosageRecommendationRequest) -> DosageRecommendati
         max_dosage=request.max_dosage,
         dosage_step=request.dosage_step,
         safety_margin=request.safety_margin,
+        model_name=exp["name"],
     )
     # 推荐指标（kg/kt）换算为当前水量下的加药泵流量，便于现场直接执行
     pump_rate = kg_per_kt_to_pump_rate(

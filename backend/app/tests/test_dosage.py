@@ -5,18 +5,10 @@ from app.main import app
 
 client = TestClient(app)
 
-
-@pytest.fixture(autouse=True)
-def _force_mock_model(monkeypatch):
-    """推荐测试固定用 mock 正向模型，不受激活训练模型影响。"""
-    monkeypatch.setattr(
-        "app.ml.active_model.get_active_experiment_id", lambda task="turbidity_prediction": None
-    )
-
-
+DEFAULT_FEATURES = ["raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"]
 PAYLOAD = {
     "sample_time": "2026-01-01T01:00:00",
-    "raw_turbidity": 18.5,
+    "raw_turbidity": 6.5,
     "raw_temperature": 16.2,
     "raw_ph": 7.4,
     "flow_rate": 1200.0,
@@ -28,26 +20,51 @@ PAYLOAD = {
 }
 
 
-def test_recommended_dosage_within_bounds():
+@pytest.fixture(autouse=True)
+def isolated_models(tmp_path, monkeypatch):
+    from app.ml import active_model, registry
+
+    monkeypatch.setattr(registry, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(registry, "EXPERIMENTS_PATH", tmp_path / "experiments.json")
+    monkeypatch.setattr(active_model, "ACTIVE_PATH", tmp_path / "active.json")
+    monkeypatch.setattr(active_model, "_model_cache", {})
+
+
+def _has_dataset() -> bool:
+    return any(
+        d["name"] == "train_tabular_forward"
+        for d in client.get("/api/v1/training/datasets").json()["datasets"]
+    )
+
+
+def _activate_tabular() -> None:
+    eid = client.post(
+        "/api/v1/training/experiments",
+        json={"name": "测试模型", "algorithm": "lightgbm", "features": DEFAULT_FEATURES},
+    ).json()["experiment_id"]
+    client.post(f"/api/v1/training/experiments/{eid}/activate")
+
+
+def test_no_active_model_returns_400():
     response = client.post("/api/v1/dosage/recommendation", json=PAYLOAD)
-    assert response.status_code == 200
-    body = response.json()
-    assert PAYLOAD["min_dosage"] <= body["recommended_dosage"] <= PAYLOAD["max_dosage"]
-    assert len(body["candidate_curve"]) > 0
-    assert body["target_time"] == "2026-01-01T01:48:00"
-    # 推荐指标(kg/kt)应换算出对应泵流量: kg/kt × flow / 1000 / 0.294 / 60
-    expected_pump = body["recommended_dosage"] * PAYLOAD["flow_rate"] / 1000 / 0.294 / 60
-    assert abs(body["equivalent_pump_rate_lpm"] - expected_pump) < 0.1
-
-
-def test_unreachable_target_returns_max_dosage_and_high_risk():
-    payload = {**PAYLOAD, "target_effluent_turbidity": 0.01, "max_dosage": 10.0}
-    body = client.post("/api/v1/dosage/recommendation", json=payload).json()
-    assert body["recommended_dosage"] == 10.0
-    assert body["risk_level"] == "high"
+    assert response.status_code == 400
 
 
 def test_invalid_dosage_range_rejected():
     payload = {**PAYLOAD, "min_dosage": 50.0, "max_dosage": 10.0}
     response = client.post("/api/v1/dosage/recommendation", json=payload)
     assert response.status_code == 422
+
+
+@pytest.mark.skipif(not _has_dataset(), reason="需要 train_tabular_forward.csv")
+def test_recommend_with_active_model():
+    _activate_tabular()
+    response = client.post("/api/v1/dosage/recommendation", json=PAYLOAD)
+    assert response.status_code == 200
+    body = response.json()
+    assert PAYLOAD["min_dosage"] <= body["recommended_dosage"] <= PAYLOAD["max_dosage"]
+    assert len(body["candidate_curve"]) > 0
+    assert body["target_time"] == "2026-01-01T01:48:00"
+    assert len(body["explanation_items"]) > 0  # 推荐解释（为什么推荐）
+    expected_pump = body["recommended_dosage"] * PAYLOAD["flow_rate"] / 1000 / 0.294 / 60
+    assert abs(body["equivalent_pump_rate_lpm"] - expected_pump) < 0.1

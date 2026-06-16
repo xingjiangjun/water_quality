@@ -41,17 +41,35 @@ export interface SensorRecordsResponse {
   records: SensorRecord[]
 }
 
-export interface ModelStatus {
-  model_name: string
+export interface ModelSlot {
   task: string
-  task_title: string
-  model_type: string
-  status: string
-  version: string
-  last_updated: string
-  input_schema: string
-  output_schema: string
-  notes: string
-  selectable: boolean
-  is_active: boolean
+  title: string
+  uses: string
+  dataset: string
+  active: {
+    experiment_id: string
+    name: string
+    algorithm_label: string
+    test_mae: number
+    test_rmse: number
+    created_at: string
+    features: string[]
+  } | null
+}
+
+export interface ModelExperimentRow {
+  experiment_id: string
+  name: string
+  algorithm_label: string
+  dataset_name: string
+  target_task: string
+  test_mae: number
+  test_rmse: number
+  created_at: string
+}
+
+export interface ModelStatusResponse {
+  slots: ModelSlot[]
+  experiments: ModelExperimentRow[]
+  total_experiments: number
 }

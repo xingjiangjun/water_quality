@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.schemas.common import RiskLevel
+from app.schemas.common import ExplanationItem, RiskLevel
 
 
 class DosageRecommendationRequest(BaseModel):
@@ -41,4 +41,5 @@ class DosageRecommendationResponse(BaseModel):
     risk_level: RiskLevel
     candidate_curve: list[CandidatePoint]
     model_name: str
+    explanation_items: list[ExplanationItem]
     message: str

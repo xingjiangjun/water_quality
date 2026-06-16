@@ -72,14 +72,14 @@ def test_train_activate_predict_deactivate_cycle():
         ).json()
         assert pred["model_name"] == "测试LGBM"
 
-        # 恢复 mock
+        # 取消激活后预测返回 400（不再有 mock 兜底）
         client.post("/api/v1/training/deactivate")
-        pred = client.post(
+        resp = client.post(
             "/api/v1/predictions/effluent-turbidity",
             json={"sample_time": "2026-01-01T01:00:00", "raw_turbidity": 6.5, "raw_temperature": 27,
                   "raw_ph": 7.9, "flow_rate": 1626, "coagulant_dosage_kg_per_kt": 42},
-        ).json()
-        assert pred["model_name"] == "tabular_turbidity_mock_v1"
+        )
+        assert resp.status_code == 400
     finally:
         client.delete(f"/api/v1/training/experiments/{eid}")
 

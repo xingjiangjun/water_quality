@@ -251,6 +251,21 @@ function formatTime(value?: string) {
             </div>
           </div>
 
+          <div v-if="result.explanation_items.length" class="glass-card is-static explain-card">
+            <h3 class="card-title">为什么推荐这个剂量</h3>
+            <el-timeline>
+              <el-timeline-item
+                v-for="item in result.explanation_items"
+                :key="item.feature"
+                type="primary"
+                :hollow="true"
+              >
+                <span class="explain-feature">{{ item.feature }}</span>
+                <div class="explain-effect">{{ item.effect }}</div>
+              </el-timeline-item>
+            </el-timeline>
+          </div>
+
           <el-alert :title="result.message" type="info" :closable="false" show-icon />
 
           <div class="glass-card is-static curve-card">
@@ -337,6 +352,20 @@ function formatTime(value?: string) {
 .highlight {
   color: var(--wq-cyan);
   font-weight: 700;
+}
+
+.explain-card {
+  padding: 18px 22px;
+}
+
+.explain-feature {
+  font-size: 12px;
+  color: var(--wq-cyan);
+}
+
+.explain-effect {
+  font-size: 13px;
+  margin-top: 2px;
 }
 
 .curve-card {

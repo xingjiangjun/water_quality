@@ -35,5 +35,6 @@ export interface DosageRecommendationResponse {
   risk_level: RiskLevel
   candidate_curve: CandidatePoint[]
   model_name: string
+  explanation_items: { feature: string; effect: string }[]
   message: string
 }

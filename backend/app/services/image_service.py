@@ -13,7 +13,6 @@ from app.core.constants import (
 from app.ml import active_model
 from app.schemas.image import FlocImageAssessmentResponse, FlocImageFeatures
 from app.services import floc_features, frame_quality
-from app.services.mock_models import floc_image_model
 
 
 def _floc_state(feats: dict, quality_ok: bool) -> str:
@@ -67,11 +66,9 @@ async def assess_floc_image(
     try:
         feats = floc_features.extract_features(save_path)
         quality = frame_quality.assess_frame(save_path)
-    except Exception:  # noqa: BLE001 个别坏图回退 mock
-        return _mock_response(file, content, image_id, image_time, target_time)
+    except Exception as exc:  # noqa: BLE001 个别坏图
+        raise HTTPException(status_code=400, detail=f"图像无法解析或提取特征：{exc}") from exc
 
-    # 用激活的矾花模型预测出水浊度；未激活则回退 mock
-    trained = active_model.predict_floc(feats)
     quality_ok = quality["quality_passed"]
     schema_features = FlocImageFeatures(
         floc_count=int(feats["floc_count"]),
@@ -79,45 +76,31 @@ async def assess_floc_image(
         texture_entropy=feats["texture_entropy"],
         blur_score=round(max(0.0, 1.0 - min(feats["sharpness"] / 1500.0, 1.0)), 3),
     )
+    floc_state = _floc_state(feats, quality_ok)
 
-    if trained is not None:
-        predicted = trained["prediction"]
+    # 用激活的矾花模型预测出水浊度；未激活则只给特征与状态判断
+    trained = active_model.predict_floc(feats)
+    if trained is None:
         return FlocImageAssessmentResponse(
             image_id=image_id, image_time=image_time, target_time=target_time,
             image_quality_score=quality["quality_score"],
-            floc_state=_floc_state(feats, quality_ok),
-            predicted_effluent_turbidity=predicted if quality_ok else 0.0,
-            risk_level=_risk_from_turbidity(predicted) if quality_ok else "unknown",
+            floc_state=floc_state,
+            predicted_effluent_turbidity=0.0,
+            risk_level="unknown",
             features=schema_features,
-            model_name=trained["model_name"],
-            message="基于真实图像特征 + 激活的训练模型评估。" if quality_ok
-            else "图像质量不足，未给出可靠预测，请检查相机与照明。",
+            model_name="未激活模型",
+            message="已提取真实图像特征与矾花状态；出水浊度预测需先在「模型训练」激活一个图像模型。",
         )
 
-    # 无激活模型：真实特征 + mock 预测（仅演示），明确标注
-    mock = floc_image_model.assess_floc_image(file.filename or image_id, len(content))
+    predicted = trained["prediction"]
     return FlocImageAssessmentResponse(
         image_id=image_id, image_time=image_time, target_time=target_time,
         image_quality_score=quality["quality_score"],
-        floc_state=_floc_state(feats, quality_ok),
-        predicted_effluent_turbidity=mock["predicted_effluent_turbidity"] if quality_ok else 0.0,
-        risk_level=mock["risk_level"] if quality_ok else "unknown",
+        floc_state=floc_state,
+        predicted_effluent_turbidity=predicted if quality_ok else 0.0,
+        risk_level=_risk_from_turbidity(predicted) if quality_ok else "unknown",
         features=schema_features,
-        model_name="floc_features + mock 预测",
-        message="特征为真实提取，但出水浊度预测仍为 mock——请在「模型训练」激活图像模型后获得真实预测。",
-    )
-
-
-def _mock_response(file, content, image_id, image_time, target_time):
-    """特征提取失败时的完全 mock 回退。"""
-    result = floc_image_model.assess_floc_image(file.filename or image_id, len(content))
-    return FlocImageAssessmentResponse(
-        image_id=image_id, image_time=image_time, target_time=target_time,
-        image_quality_score=result["image_quality_score"],
-        floc_state=result["floc_state"],
-        predicted_effluent_turbidity=result["predicted_effluent_turbidity"],
-        risk_level=result["risk_level"],
-        features=FlocImageFeatures(**result["features"]),
-        model_name=result["model_name"],
-        message=result["message"],
+        model_name=trained["model_name"],
+        message="基于真实图像特征 + 激活的训练模型评估。" if quality_ok
+        else "图像质量不足，未给出可靠预测，请检查相机与照明。",
     )

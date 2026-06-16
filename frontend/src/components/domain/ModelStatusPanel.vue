@@ -1,91 +1,95 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import dayjs from 'dayjs'
-import { ElMessage } from 'element-plus'
-import { fetchModelStatus, setActiveModel } from '@/api/datasets'
-import type { ModelStatus } from '@/types/dataset'
+import { fetchModelStatus } from '@/api/datasets'
+import type { ModelExperimentRow, ModelSlot } from '@/types/dataset'
 
-const models = ref<ModelStatus[]>([])
+const slots = ref<ModelSlot[]>([])
+const experiments = ref<ModelExperimentRow[]>([])
 const loading = ref(true)
-const switching = ref('')
 
 onMounted(async () => {
   try {
-    models.value = await fetchModelStatus()
+    const data = await fetchModelStatus()
+    slots.value = data.slots
+    experiments.value = data.experiments
   } finally {
     loading.value = false
   }
 })
 
-async function activate(model: ModelStatus) {
-  switching.value = model.model_name
-  try {
-    models.value = await setActiveModel(model.task, model.model_name)
-    ElMessage.success(`已将「${model.task_title}」的当前模型切换为 ${model.model_name}`)
-  } catch {
-    // 错误已由 http 拦截器统一提示
-  } finally {
-    switching.value = ''
-  }
-}
-
-function statusConfig(status: string) {
-  if (status === 'mock_running') return { type: 'success' as const, label: 'Mock 运行中' }
-  if (status === 'planned') return { type: 'info' as const, label: '规划中' }
-  if (status === 'trained') return { type: 'warning' as const, label: '已训练' }
-  return { type: 'warning' as const, label: status }
+function datasetTag(name: string): { label: string; type: 'primary' | 'success' | 'warning' } {
+  if (name === 'train_image_forward') return { label: '图像', type: 'success' }
+  if (name === 'train_multimodal') return { label: '多模态', type: 'warning' }
+  return { label: '表格', type: 'primary' }
 }
 </script>
 
 <template>
-  <div>
+  <div v-loading="loading">
     <el-alert
       type="info"
       :closable="false"
       show-icon
-      title="模型注册表：内置 mock 模型 + 训练页产出的模型。出水浊度模型的激活在「模型训练」页操作。"
+      title="各使用页面均由训练并激活的真实模型驱动；未激活时对应页面会提示先去「模型训练」激活模型。"
       class="status-hint"
     />
-    <div class="model-grid" v-loading="loading">
+
+    <!-- 三个使用槽位的当前激活模型 -->
+    <div class="slot-grid">
       <div
-        v-for="model in models"
-        :key="model.model_name"
-        class="glass-card model-card"
-        :class="{ 'is-active': model.is_active }"
+        v-for="slot in slots"
+        :key="slot.task"
+        class="glass-card slot-card"
+        :class="{ 'is-empty': !slot.active }"
       >
-        <div class="model-head">
-          <span class="model-name">{{ model.model_name }}</span>
-          <div class="model-tags">
-            <el-tag v-if="model.is_active" type="warning" effect="dark" size="small">当前使用</el-tag>
-            <el-tag :type="statusConfig(model.status).type" effect="dark" size="small">
-              {{ statusConfig(model.status).label }}
-            </el-tag>
+        <div class="slot-head">
+          <span class="slot-title">{{ slot.title }}</span>
+          <el-tag :type="slot.active ? 'success' : 'info'" size="small" effect="dark">
+            {{ slot.active ? '已激活' : '未激活' }}
+          </el-tag>
+        </div>
+        <div class="slot-uses">{{ slot.uses }}</div>
+        <template v-if="slot.active">
+          <div class="slot-model">{{ slot.active.name }}</div>
+          <div class="slot-meta">
+            {{ slot.active.algorithm_label }} · 测试 MAE
+            <span class="slot-mae metric-value">{{ slot.active.test_mae }}</span>
+            · {{ dayjs(slot.active.created_at).format('MM-DD HH:mm') }}
           </div>
-        </div>
-        <div class="model-type">
-          <el-tag size="small" effect="plain" type="info">{{ model.task_title }}</el-tag>
-          <span class="model-type-text">{{ model.model_type }}</span>
-        </div>
-        <el-descriptions :column="1" size="small" class="model-desc">
-          <el-descriptions-item label="版本">{{ model.version }}</el-descriptions-item>
-          <el-descriptions-item label="更新时间">
-            {{ model.last_updated !== '-' ? dayjs(model.last_updated).format('YYYY-MM-DD HH:mm') : '—' }}
-          </el-descriptions-item>
-          <el-descriptions-item label="输入">{{ model.input_schema }}</el-descriptions-item>
-          <el-descriptions-item label="输出">{{ model.output_schema }}</el-descriptions-item>
-        </el-descriptions>
-        <el-alert :title="model.notes" type="info" :closable="false" class="model-note" />
-        <el-button
-          v-if="model.selectable && !model.is_active"
-          type="primary"
-          plain
-          class="model-activate"
-          :loading="switching === model.model_name"
-          @click="activate(model)"
-        >
-          设为当前模型
-        </el-button>
+        </template>
+        <div v-else class="slot-empty-hint">请在「模型训练」用 {{ slot.dataset }} 训练并激活一个模型</div>
       </div>
+    </div>
+
+    <!-- 全部训练实验 -->
+    <div class="glass-card is-static section-card">
+      <h3 class="card-title">全部训练实验（{{ experiments.length }}）</h3>
+      <el-table :data="experiments" size="small" :empty-text="'尚无训练实验，去「模型训练」训练'">
+        <el-table-column label="实验" min-width="160">
+          <template #default="{ row }">
+            <span class="exp-name">{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="数据线" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" effect="plain" :type="datasetTag(row.dataset_name).type">
+              {{ datasetTag(row.dataset_name).label }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="algorithm_label" label="算法" width="130" />
+        <el-table-column label="测试 MAE" width="100">
+          <template #default="{ row }"><span class="metric-cell">{{ row.test_mae }}</span></template>
+        </el-table-column>
+        <el-table-column label="RMSE" width="100">
+          <template #default="{ row }">{{ row.test_rmse }}</template>
+        </el-table-column>
+        <el-table-column label="训练时间">
+          <template #default="{ row }">{{ dayjs(row.created_at).format('YYYY-MM-DD HH:mm') }}</template>
+        </el-table-column>
+      </el-table>
+      <div class="status-foot">激活/对比在「模型训练」页操作。</div>
     </div>
   </div>
 </template>
@@ -95,60 +99,76 @@ function statusConfig(status: string) {
   margin-bottom: 14px;
 }
 
-.model-grid {
+.slot-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
-  min-height: 200px;
+  margin-bottom: 16px;
 }
 
-.model-card {
-  padding: 20px 22px;
-  display: flex;
-  flex-direction: column;
+.slot-card {
+  padding: 18px 20px;
 }
 
-.model-card.is-active {
-  border-color: rgba(230, 162, 60, 0.55);
-  box-shadow: 0 0 18px rgba(230, 162, 60, 0.12);
+.slot-card.is-empty {
+  opacity: 0.85;
 }
 
-.model-head {
+.slot-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.model-tags {
-  display: flex;
-  gap: 6px;
+.slot-title {
+  font-size: 15px;
+  font-weight: 700;
 }
 
-.model-name {
-  font-family: monospace;
-  font-size: 15px;
+.slot-uses {
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+  margin: 8px 0 12px;
+  line-height: 1.6;
+}
+
+.slot-model {
+  font-size: 16px;
   font-weight: 700;
   color: var(--wq-cyan);
 }
 
-.model-type {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 10px 0 12px;
-}
-
-.model-type-text {
-  font-size: 13px;
+.slot-meta {
+  font-size: 12px;
   color: var(--wq-text-secondary);
+  margin-top: 4px;
 }
 
-.model-note {
-  margin-top: 12px;
+.slot-mae {
+  font-size: 14px;
 }
 
-.model-activate {
-  margin-top: 12px;
-  align-self: flex-end;
+.slot-empty-hint {
+  font-size: 12px;
+  color: #e6a23c;
+}
+
+.section-card {
+  padding: 18px 20px;
+}
+
+.exp-name {
+  font-size: 13px;
+}
+
+.metric-cell {
+  color: var(--wq-cyan);
+  font-weight: 700;
+}
+
+.status-foot {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--wq-text-secondary);
 }
 </style>
