@@ -15,11 +15,10 @@ import {
   fetchTrainingDatasets,
   runExperiment
 } from '@/api/training'
-import type { AlgorithmInfo, DatasetInfo, Experiment, FeatureCatalogItem } from '@/types/training'
+import type { AlgorithmInfo, DatasetInfo, Experiment } from '@/types/training'
 
 const algorithms = ref<AlgorithmInfo[]>([])
 const datasets = ref<DatasetInfo[]>([])
-const featureCatalog = ref<FeatureCatalogItem[]>([])
 const experiments = ref<Experiment[]>([])
 const activeId = ref<string | null>(null)
 
@@ -30,6 +29,7 @@ const detailVisible = ref(false)
 
 const form = reactive({
   name: '',
+  dataset_name: '',
   algorithm: 'lightgbm',
   features: [] as string[],
   train_ratio: 0.8,
@@ -37,8 +37,9 @@ const form = reactive({
 })
 
 const currentAlgo = computed(() => algorithms.value.find((a) => a.name === form.algorithm))
-// 固定使用默认特征（与预测页输入口径一致，保证训练出的模型可激活上线）
-const usedFeatures = computed(() => featureCatalog.value.filter((f) => f.default))
+const currentDataset = computed(() => datasets.value.find((d) => d.name === form.dataset_name))
+// 当前数据集的特征（固定使用其默认特征）
+const usedFeatures = computed(() => currentDataset.value?.feature_catalog.filter((f) => f.default) ?? [])
 
 onMounted(async () => {
   try {
@@ -49,8 +50,9 @@ onMounted(async () => {
     ])
     algorithms.value = algos
     datasets.value = ds.datasets
-    featureCatalog.value = ds.feature_catalog
-    form.features = ds.feature_catalog.filter((f) => f.default).map((f) => f.name)
+    if (ds.datasets.length > 0) {
+      form.dataset_name = ds.datasets[0].name
+    }
     experiments.value = exps.experiments
     activeId.value = exps.active_experiment_id
     syncParams()
@@ -58,6 +60,15 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+// 切换数据集时，特征自动跟随该数据集的默认特征
+watch(
+  () => form.dataset_name,
+  () => {
+    form.features = usedFeatures.value.map((f) => f.name)
+  },
+  { immediate: false }
+)
 
 // 切换算法时重置超参为该算法默认值
 watch(() => form.algorithm, syncParams)
@@ -79,9 +90,9 @@ async function train() {
   try {
     const exp = await runExperiment({
       name: form.name,
-      dataset_name: datasets.value[0]?.name ?? 'train_tabular_forward',
+      dataset_name: form.dataset_name,
       algorithm: form.algorithm,
-      features: form.features,
+      features: usedFeatures.value.map((f) => f.name),
       params: form.params,
       train_ratio: form.train_ratio
     })
@@ -132,7 +143,11 @@ async function remove(exp: Experiment) {
 }
 
 function featureLabel(name: string) {
-  return featureCatalog.value.find((f) => f.name === name)?.label ?? name
+  for (const d of datasets.value) {
+    const f = d.feature_catalog.find((x) => x.name === name)
+    if (f) return f.label
+  }
+  return name
 }
 
 // 实验列表按测试 MAE 升序（越小越好）便于对比
@@ -213,8 +228,21 @@ const importanceOption = computed<EChartsOption>(() => {
         <div class="glass-card is-static section-card">
           <h3 class="card-title">训练配置</h3>
           <el-form label-position="top" :disabled="!hasDataset">
+            <el-form-item label="训练数据集">
+              <el-select v-model="form.dataset_name" style="width: 100%">
+                <el-option v-for="d in datasets" :key="d.name" :label="d.title" :value="d.name" />
+              </el-select>
+              <div v-if="currentDataset" class="algo-desc">
+                {{ currentDataset.rows }} 行 ·
+                {{ dayjs(currentDataset.start).format('YYYY-MM-DD') }} ~ {{ dayjs(currentDataset.end).format('YYYY-MM-DD') }}
+                <span v-if="currentDataset.target_task === 'floc_assessment'" class="dataset-tip">
+                  · 图像模型用于矾花评估（暂仅训练对比，未接入预测页）
+                </span>
+              </div>
+            </el-form-item>
+
             <el-form-item label="实验名称（留空自动命名）">
-              <el-input v-model="form.name" placeholder="如 LightGBM-全特征-v1" />
+              <el-input v-model="form.name" placeholder="如 LightGBM-矾花-v1" />
             </el-form-item>
 
             <el-form-item label="算法框架">
@@ -235,7 +263,7 @@ const importanceOption = computed<EChartsOption>(() => {
                   {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
                 </el-tag>
               </div>
-              <div class="feature-fixed-hint">固定使用上述特征，与出水浊度预测页输入口径一致。</div>
+              <div class="feature-fixed-hint">固定使用该数据集的全部特征（{{ usedFeatures.length }} 个）。</div>
             </el-form-item>
 
             <el-form-item :label="`训练集比例：${(form.train_ratio * 100).toFixed(0)}% / 测试 ${((1 - form.train_ratio) * 100).toFixed(0)}%`">
@@ -294,7 +322,12 @@ const importanceOption = computed<EChartsOption>(() => {
                   <el-tag v-if="row.is_active" type="warning" size="small" effect="dark">当前使用</el-tag>
                   <el-tag v-if="row.is_baseline" type="info" size="small" effect="plain">基线</el-tag>
                 </div>
-                <div class="exp-sub">{{ row.algorithm_label }} · {{ dayjs(row.created_at).format('MM-DD HH:mm') }}</div>
+                <div class="exp-sub">
+                  <el-tag size="small" effect="plain" :type="row.dataset_name === 'train_image_forward' ? 'success' : 'primary'">
+                    {{ row.dataset_name === 'train_image_forward' ? '图像' : '表格' }}
+                  </el-tag>
+                  {{ row.algorithm_label }} · {{ dayjs(row.created_at).format('MM-DD HH:mm') }}
+                </div>
               </template>
             </el-table-column>
             <el-table-column label="测试 MAE" width="90" sortable :sort-by="(r:Experiment)=>r.test_metrics.mae">
@@ -312,8 +345,15 @@ const importanceOption = computed<EChartsOption>(() => {
             <el-table-column label="操作" width="170" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" :icon="Histogram" @click="showDetail(row)">详情</el-button>
+                <el-tooltip
+                  v-if="!row.is_active && row.dataset_name === 'train_image_forward'"
+                  content="图像模型激活到矾花评估页暂未接入，当前仅训练对比"
+                  placement="top"
+                >
+                  <span><el-button size="small" type="primary" disabled>激活</el-button></span>
+                </el-tooltip>
                 <el-button
-                  v-if="!row.is_active"
+                  v-else-if="!row.is_active"
                   size="small"
                   type="primary"
                   :disabled="row.is_baseline"
@@ -401,6 +441,10 @@ const importanceOption = computed<EChartsOption>(() => {
   color: var(--wq-text-secondary);
   margin-top: 6px;
   line-height: 1.6;
+}
+
+.dataset-tip {
+  color: #e6a23c;
 }
 
 .feature-list {

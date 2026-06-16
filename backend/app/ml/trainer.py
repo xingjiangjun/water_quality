@@ -22,9 +22,10 @@ def run_training(
     end_time: str | None = None,
 ) -> dict[str, Any]:
     algo = get_algorithm(algorithm_name)
+    cfg = datasets.get_config(dataset_name)
 
     data = datasets.load_dataset(dataset_name, features, start_time, end_time)
-    split = datasets.time_split(data["df"], features, train_ratio)
+    split = datasets.time_split(data["df"], features, train_ratio, data["time_column"])
 
     # 合并默认超参与用户覆盖值
     merged_params = {spec.name: spec.default for spec in algo.param_specs}
@@ -52,6 +53,7 @@ def run_training(
         "algorithm_label": algo.label,
         "is_baseline": algorithm_name in ("persistence_baseline", "linear_regression"),
         "dataset_name": dataset_name,
+        "dataset_title": cfg["title"],
         "features": features,
         "params": merged_params,
         "train_ratio": train_ratio,
@@ -70,7 +72,7 @@ def run_training(
         "test_metrics": test_metrics,
         "feature_importance": importance,
         "scatter": scatter,
-        "target": "turbidity_prediction",  # 当前训练目标：出水浊度正向模型
+        "target_task": cfg["target_task"],  # 表格→turbidity_prediction / 图像→floc_assessment
     }
     registry.save_experiment(record, model)
     # scatter 较大，列表接口不返回，仅详情接口带

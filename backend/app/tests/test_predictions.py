@@ -1,11 +1,20 @@
 from datetime import datetime, timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.constants import EFFLUENT_LAG_MINUTES
 from app.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _force_mock_model(monkeypatch):
+    """预测/推荐测试固定用 mock 模型，不受是否有激活训练模型影响。"""
+    monkeypatch.setattr(
+        "app.ml.active_model.get_active_experiment_id", lambda task="turbidity_prediction": None
+    )
 
 # 投药输入直接为折算加药指标 kg/kt（与模型训练特征、加药推荐输出同口径）
 PAYLOAD = {

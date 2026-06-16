@@ -5,6 +5,17 @@ from app.main import app
 
 client = TestClient(app)
 
+
+@pytest.fixture(autouse=True)
+def isolated_models(tmp_path, monkeypatch):
+    """实验/激活状态隔离到临时目录，避免测试污染真实模型数据。"""
+    from app.ml import active_model, registry
+
+    monkeypatch.setattr(registry, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(registry, "EXPERIMENTS_PATH", tmp_path / "experiments.json")
+    monkeypatch.setattr(active_model, "ACTIVE_PATH", tmp_path / "active.json")
+    monkeypatch.setattr(active_model, "_model_cache", {})
+
 DEFAULT_FEATURES = ["raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"]
 
 

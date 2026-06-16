@@ -1,8 +1,18 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _force_mock_model(monkeypatch):
+    """推荐测试固定用 mock 正向模型，不受激活训练模型影响。"""
+    monkeypatch.setattr(
+        "app.ml.active_model.get_active_experiment_id", lambda task="turbidity_prediction": None
+    )
+
 
 PAYLOAD = {
     "sample_time": "2026-01-01T01:00:00",

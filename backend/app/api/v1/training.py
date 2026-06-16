@@ -28,8 +28,10 @@ def get_algorithms() -> list[dict]:
 
 @router.get("/datasets")
 def get_datasets() -> dict:
-    """可用训练数据集 + 特征目录。"""
-    return {"datasets": datasets.list_datasets(), "feature_catalog": datasets.FEATURE_CATALOG}
+    """可用训练数据集（每个数据集自带特征目录）。"""
+    ds = datasets.list_datasets()
+    # 兼容旧前端：仍提供顶层 feature_catalog（取第一个数据集的）
+    return {"datasets": ds, "feature_catalog": ds[0]["feature_catalog"] if ds else []}
 
 
 @router.post("/experiments")
@@ -69,6 +71,15 @@ def get_experiment(experiment_id: str) -> dict:
     exp = registry.get_experiment(experiment_id)
     if exp is None:
         raise HTTPException(status_code=404, detail="实验不存在")
+    # 仅表格出水浊度模型可激活到预测/推荐；图像模型激活到矾花评估页暂未接入
+    if exp.get("target_task") != "turbidity_prediction":
+        return {
+            **exp,
+            "is_active": False,
+            "activatable": False,
+            "blocking_features": [],
+            "activate_note": "图像模型激活到矾花评估页的功能尚未接入，当前仅支持训练与对比",
+        }
     blocking = active_model.check_activatable(exp)
     return {
         **exp,
@@ -89,7 +100,10 @@ def delete_experiment(experiment_id: str) -> dict:
 
 @router.post("/experiments/{experiment_id}/activate")
 def activate_experiment(experiment_id: str) -> dict:
-    """将实验设为出水浊度预测的当前模型，替换 mock。"""
+    """将实验设为出水浊度预测的当前模型，替换 mock（仅表格模型）。"""
+    exp = registry.get_experiment(experiment_id)
+    if exp is not None and exp.get("target_task") != "turbidity_prediction":
+        raise HTTPException(status_code=400, detail="图像模型暂不支持激活到矾花评估页，当前仅用于训练与对比")
     try:
         active_model.set_active(experiment_id)
     except ValueError as exc:

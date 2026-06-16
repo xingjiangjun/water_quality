@@ -33,6 +33,9 @@ export interface DatasetInfo {
   rows: number
   start: string
   end: string
+  time_column: string
+  target_task: string
+  feature_catalog: FeatureCatalogItem[]
 }
 
 export interface Metrics {
