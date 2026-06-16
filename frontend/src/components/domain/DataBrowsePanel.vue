@@ -36,21 +36,13 @@ const imageMeta = [
   { image_id: 'floc-20260611-0826', image_time: '2026-06-11 08:26', camera_id: 'CAM-01', camera_position: '絮凝池末端', quality_label: '模糊', remark: '异常工况加密采集' }
 ]
 
-// 运行操作事件（mock 展示）
-const operationEvents = [
-  { event_time: '2026-06-11 06:42', event_type: '调药', event_description: '原水浊度上升，人工上调投药量', operator_action: '投药量 18 → 22 mg/L', affected_device: '加药泵 P-101', operator: '张工' },
-  { event_time: '2026-06-11 05:30', event_type: '冲洗', event_description: '滤池定时反冲洗', operator_action: '启动反冲洗程序', affected_device: '滤池 F-2', operator: '系统' },
-  { event_time: '2026-06-10 22:15', event_type: '检修', event_description: '浊度仪例行校准', operator_action: '出水浊度仪校零', affected_device: '浊度仪 AIT-203', operator: '李工' },
-  { event_time: '2026-06-10 18:08', event_type: '异常', event_description: '矾花偏散，加密图像采集', operator_action: '图像采集间隔 5 → 1 min', affected_device: '矾花相机 CAM-01', operator: '王工' }
-]
-
-// 化验数据（mock 展示）
-const labChecks = [
-  { sample_time: '2026-06-11 08:00', lab_turbidity: 0.38, lab_ph: 7.35, lab_temperature: 16.4, alkalinity: 86.2, cod_mn: 2.1, remark: '' },
-  { sample_time: '2026-06-11 04:00', lab_turbidity: 0.41, lab_ph: 7.32, lab_temperature: 16.1, alkalinity: 85.7, cod_mn: 2.3, remark: '' },
-  { sample_time: '2026-06-11 00:00', lab_turbidity: 0.45, lab_ph: 7.28, lab_temperature: 15.9, alkalinity: 84.9, cod_mn: 2.2, remark: '' },
-  { sample_time: '2026-06-10 20:00', lab_turbidity: 0.39, lab_ph: 7.36, lab_temperature: 16.6, alkalinity: 85.3, cod_mn: 2.4, remark: '与在线仪表偏差 0.03 NTU' }
-]
+// 化验数据、运行操作事件暂未接入真实数据，先隐藏；有数据后取消注释恢复。
+// const operationEvents = [
+//   { event_time: '...', event_type: '调药', event_description: '...', operator_action: '...', affected_device: '...', operator: '...' },
+// ]
+// const labChecks = [
+//   { sample_time: '...', lab_turbidity: 0.38, lab_ph: 7.35, lab_temperature: 16.4, alkalinity: 86.2, remark: '' },
+// ]
 </script>
 
 <template>
@@ -105,55 +97,18 @@ const labChecks = [
       </el-table>
     </div>
 
-    <el-row :gutter="16">
-      <el-col :span="12">
-        <div class="glass-card is-static section-card">
-          <h3 class="card-title">矾花图像元数据（floc_image_raw · mock）</h3>
-          <el-table :data="imageMeta" size="small">
-            <el-table-column prop="image_id" label="图像编号" width="190" />
-            <el-table-column prop="image_time" label="采集时间" width="150" />
-            <el-table-column prop="camera_id" label="相机" width="90" />
-            <el-table-column prop="camera_position" label="位置" />
-            <el-table-column prop="quality_label" label="质量标注" width="100" />
-          </el-table>
-        </div>
-      </el-col>
-      <el-col :span="12">
-        <div class="glass-card is-static section-card">
-          <h3 class="card-title">化验室检测数据（water_quality_lab_check · mock）</h3>
-          <el-table :data="labChecks" size="small">
-            <el-table-column prop="sample_time" label="采样时间" width="150" />
-            <el-table-column prop="lab_turbidity" label="浊度 NTU" width="100" />
-            <el-table-column prop="lab_ph" label="pH" width="80" />
-            <el-table-column prop="lab_temperature" label="水温 ℃" width="90" />
-            <el-table-column prop="alkalinity" label="碱度" width="80" />
-            <el-table-column prop="remark" label="备注" />
-          </el-table>
-        </div>
-      </el-col>
-    </el-row>
-
     <div class="glass-card is-static section-card">
-      <h3 class="card-title">运行操作事件日志（operation_event_log · mock）</h3>
-      <el-table :data="operationEvents" size="small">
-        <el-table-column prop="event_time" label="时间" width="150" />
-        <el-table-column prop="event_type" label="类型" width="90">
-          <template #default="{ row }">
-            <el-tag
-              size="small"
-              effect="dark"
-              :type="row.event_type === '异常' ? 'danger' : row.event_type === '调药' ? 'warning' : 'info'"
-            >
-              {{ row.event_type }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="event_description" label="事件描述" />
-        <el-table-column prop="operator_action" label="操作内容" />
-        <el-table-column prop="affected_device" label="相关设备" width="140" />
-        <el-table-column prop="operator" label="操作人" width="90" />
+      <h3 class="card-title">矾花图像元数据（floc_image_raw · mock）</h3>
+      <el-table :data="imageMeta" size="small">
+        <el-table-column prop="image_id" label="图像编号" width="190" />
+        <el-table-column prop="image_time" label="采集时间" width="150" />
+        <el-table-column prop="camera_id" label="相机" width="90" />
+        <el-table-column prop="camera_position" label="位置" />
+        <el-table-column prop="quality_label" label="质量标注" width="100" />
       </el-table>
     </div>
+
+    <!-- 化验数据、运行操作事件暂未接入真实数据，先隐藏；有数据后恢复（见 labChecks / operationEvents）。 -->
   </div>
 </template>
 
