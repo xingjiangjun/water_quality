@@ -31,20 +31,38 @@ FEATURE_COLUMNS = [
 
 
 def _load_effluent_lookup() -> dict:
-    """从 merged_sensor.csv 读出 {分钟时间戳: 出水浊度} 查找表。"""
-    if not MERGED_PATH.exists():
+    """构建 {分钟时间戳: 出水浊度} 查找表（图像模型的标签来源）。
+
+    出水浊度在水质表（water_quality）里，与投药量/流量/加药指标无关——
+    所以优先直接从水质表构建，缺投药量等表也能做矾花预测。
+    若无水质表文件，则回退到表格流水线输出 merged_sensor.csv。
+    """
+    from app.services import pipeline_service
+
+    frames = []
+    for f in pipeline_service.list_files():
+        if f["category"] == "water_quality" and not f["parse_error"]:
+            path = next((e["path"] for e in pipeline_service._scan_files() if e["file_id"] == f["file_id"]), None)
+            if path:
+                frames.append(pipeline_service.load_water_quality(path))
+    if frames:
+        df = pd.concat(frames, ignore_index=True)[["timestamp", "effluent_turbidity"]]
+    elif MERGED_PATH.exists():
+        df = pd.read_csv(MERGED_PATH, usecols=["timestamp", "effluent_turbidity"], parse_dates=["timestamp"])
+    else:
         return {}
-    df = pd.read_csv(MERGED_PATH, usecols=["timestamp", "effluent_turbidity"], parse_dates=["timestamp"])
+
     df = df.dropna(subset=["effluent_turbidity"])
     df = df[df["effluent_turbidity"] > 0]
-    df["k"] = df["timestamp"].dt.floor("min")
-    return dict(zip(df["k"], df["effluent_turbidity"]))
+    df["k"] = pd.to_datetime(df["timestamp"]).dt.floor("min")
+    # 同一分钟多条取均值
+    return df.groupby("k")["effluent_turbidity"].mean().to_dict()
 
 
 def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | None" = None) -> dict[str, Any]:
     lookup = _load_effluent_lookup()
     if not lookup:
-        raise ValueError("缺少出水浊度数据（merged_sensor.csv），请先在「数据处理」运行清洗流水线")
+        raise ValueError("缺少出水浊度数据：请上传水质表（含二期西出水浊度），或先运行表格数据清洗流水线")
 
     videos = video_service.list_videos()
     n_videos = len(videos)

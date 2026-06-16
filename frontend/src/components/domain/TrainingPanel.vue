@@ -114,7 +114,8 @@ async function showDetail(exp: Experiment) {
 async function activate(exp: Experiment) {
   try {
     await activateExperiment(exp.experiment_id)
-    ElMessage.success(`已将「${exp.name}」设为出水浊度预测的当前模型`)
+    const where = exp.dataset_name === 'train_image_forward' ? '矾花图像评估' : '出水浊度预测/加药推荐'
+    ElMessage.success(`已将「${exp.name}」设为${where}的当前模型`)
     await refreshExperiments()
   } catch {
     // 错误已由 http 拦截器统一提示（含特征不可用提示）
@@ -345,15 +346,8 @@ const importanceOption = computed<EChartsOption>(() => {
             <el-table-column label="操作" width="170" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" :icon="Histogram" @click="showDetail(row)">详情</el-button>
-                <el-tooltip
-                  v-if="!row.is_active && row.dataset_name === 'train_image_forward'"
-                  content="图像模型激活到矾花评估页暂未接入，当前仅训练对比"
-                  placement="top"
-                >
-                  <span><el-button size="small" type="primary" disabled>激活</el-button></span>
-                </el-tooltip>
                 <el-button
-                  v-else-if="!row.is_active"
+                  v-if="!row.is_active"
                   size="small"
                   type="primary"
                   :disabled="row.is_baseline"

@@ -1,7 +1,8 @@
-"""激活模型管理：决定预测服务用 mock 还是某个训练好的实验。
+"""激活模型管理（按任务）：决定预测/评估服务用 mock 还是训练好的实验。
 
-预测请求只能提供这些特征（与 TurbidityPredictionRequest 对应），
-用了其他特征（如澄清池浊度、当期指标）的实验可以训练对比，但不能激活上线：
+两类任务各自维护激活的实验：
+- turbidity_prediction：出水浊度预测/加药推荐，特征须为预测时可提供的水质+投药
+- floc_assessment：矾花图像评估，特征为从图像提取的矾花结构化特征
 """
 
 import json
@@ -12,13 +13,21 @@ from app.ml import registry
 
 ACTIVE_PATH = Path("storage/models/active.json")
 
-# 预测时可获得的特征（投药泵流量已折算为 kg/kt）
+# 出水浊度预测时可获得的特征（投药泵流量已折算为 kg/kt）
 PREDICTABLE_FEATURES = {
-    "raw_turbidity",
-    "raw_temperature",
-    "raw_ph",
-    "flow_rate",
-    "coagulant_dosage_kg_per_kt",
+    "raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt",
+}
+
+# 矾花评估时可从图像提取的特征
+FLOC_FEATURES = {
+    "floc_count", "floc_density", "coverage_ratio", "mean_area", "median_area",
+    "p90_area", "p95_area", "mean_diameter", "large_floc_ratio",
+    "brightness_mean", "brightness_std", "texture_entropy", "edge_density", "sharpness",
+}
+
+TASK_FEATURES = {
+    "turbidity_prediction": PREDICTABLE_FEATURES,
+    "floc_assessment": FLOC_FEATURES,
 }
 
 
@@ -41,25 +50,30 @@ def get_active_experiment_id(task: str = "turbidity_prediction") -> str | None:
 
 
 def check_activatable(experiment: dict[str, Any]) -> list[str]:
-    """返回阻止激活的特征列表（预测时拿不到的特征）；空列表表示可激活。"""
-    return [f for f in experiment["features"] if f not in PREDICTABLE_FEATURES]
+    """返回阻止激活的特征（该任务运行时拿不到的特征）；空列表表示可激活。"""
+    task = experiment.get("target_task", "turbidity_prediction")
+    available = TASK_FEATURES.get(task, set())
+    return [f for f in experiment["features"] if f not in available]
 
 
-def set_active(experiment_id: str, task: str = "turbidity_prediction") -> None:
+def set_active(experiment_id: str) -> str:
+    """按实验自身的目标任务激活，返回任务名。"""
     experiment = registry.get_experiment(experiment_id)
     if experiment is None:
         raise ValueError("实验不存在")
+    task = experiment.get("target_task", "turbidity_prediction")
     blocking = check_activatable(experiment)
     if blocking:
         raise ValueError(
-            "该实验使用了预测时无法获得的特征：" + "、".join(blocking) + "，无法激活上线（仍可用于离线对比）"
+            "该实验使用了运行时无法获得的特征：" + "、".join(blocking) + "，无法激活上线（仍可用于离线对比）"
         )
-    # 没有投药量这个决策变量，剂量搜索将对投药量不敏感，加药推荐会失灵
-    if "coagulant_dosage_kg_per_kt" not in experiment["features"]:
+    # 出水浊度模型额外要求含投药量，否则剂量搜索失灵
+    if task == "turbidity_prediction" and "coagulant_dosage_kg_per_kt" not in experiment["features"]:
         raise ValueError("该实验未包含「折算投药指标」特征，无法用于加药推荐，不能激活上线")
     state = _load()
     state[task] = experiment_id
     _save(state)
+    return task
 
 
 def clear_active(task: str = "turbidity_prediction") -> None:
@@ -69,13 +83,13 @@ def clear_active(task: str = "turbidity_prediction") -> None:
     _save(state)
 
 
-# 进程内模型缓存：experiment_id -> (model, experiment)
+# 进程内模型缓存：experiment_id -> model
 _model_cache: dict[str, Any] = {}
 
 
-def predict_turbidity(feature_values: dict[str, float]) -> dict[str, Any] | None:
-    """用激活的训练模型预测；无激活模型时返回 None（调用方回退 mock）。"""
-    experiment_id = get_active_experiment_id("turbidity_prediction")
+def _predict(feature_values: dict[str, float], task: str) -> dict[str, Any] | None:
+    """用某任务激活的训练模型预测点值；无激活模型返回 None。"""
+    experiment_id = get_active_experiment_id(task)
     if experiment_id is None:
         return None
     experiment = registry.get_experiment(experiment_id)
@@ -98,14 +112,19 @@ def predict_turbidity(feature_values: dict[str, float]) -> dict[str, Any] | None
     algo = get_algorithm(experiment["algorithm"])
     features = experiment["features"]
     row = pd.DataFrame([{f: feature_values.get(f) for f in features}])
-    prediction = float(algo.predict(model, row)[0])
-    prediction = max(0.01, prediction)
-
-    rmse = experiment["test_metrics"]["rmse"]
+    prediction = max(0.01, float(algo.predict(model, row)[0]))
     return {
         "prediction": round(prediction, 3),
-        "rmse": rmse,
+        "rmse": experiment["test_metrics"]["rmse"],
         "model_name": experiment["name"],
         "experiment_id": experiment_id,
         "feature_importance": experiment.get("feature_importance"),
     }
+
+
+def predict_turbidity(feature_values: dict[str, float]) -> dict[str, Any] | None:
+    return _predict(feature_values, "turbidity_prediction")
+
+
+def predict_floc(feature_values: dict[str, float]) -> dict[str, Any] | None:
+    return _predict(feature_values, "floc_assessment")

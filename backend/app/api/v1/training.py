@@ -56,13 +56,16 @@ def create_experiment(request: TrainRequest) -> dict:
 
 @router.get("/experiments")
 def list_experiments() -> dict:
-    """实验列表（不含散点数据）+ 当前激活的实验。"""
-    active_id = active_model.get_active_experiment_id()
+    """实验列表（不含散点数据），按各自任务标注是否激活。"""
+    active_turbidity = active_model.get_active_experiment_id("turbidity_prediction")
+    active_floc = active_model.get_active_experiment_id("floc_assessment")
+    active_by_task = {"turbidity_prediction": active_turbidity, "floc_assessment": active_floc}
     experiments = [
-        {k: v for k, v in exp.items() if k != "scatter"} | {"is_active": exp["experiment_id"] == active_id}
+        {k: v for k, v in exp.items() if k != "scatter"}
+        | {"is_active": exp["experiment_id"] == active_by_task.get(exp.get("target_task", "turbidity_prediction"))}
         for exp in registry.list_experiments()
     ]
-    return {"experiments": experiments, "active_experiment_id": active_id}
+    return {"experiments": experiments, "active_experiment_id": active_turbidity, "active_floc_id": active_floc}
 
 
 @router.get("/experiments/{experiment_id}")
@@ -71,19 +74,11 @@ def get_experiment(experiment_id: str) -> dict:
     exp = registry.get_experiment(experiment_id)
     if exp is None:
         raise HTTPException(status_code=404, detail="实验不存在")
-    # 仅表格出水浊度模型可激活到预测/推荐；图像模型激活到矾花评估页暂未接入
-    if exp.get("target_task") != "turbidity_prediction":
-        return {
-            **exp,
-            "is_active": False,
-            "activatable": False,
-            "blocking_features": [],
-            "activate_note": "图像模型激活到矾花评估页的功能尚未接入，当前仅支持训练与对比",
-        }
+    task = exp.get("target_task", "turbidity_prediction")
     blocking = active_model.check_activatable(exp)
     return {
         **exp,
-        "is_active": active_model.get_active_experiment_id() == experiment_id,
+        "is_active": active_model.get_active_experiment_id(task) == experiment_id,
         "activatable": not blocking,
         "blocking_features": blocking,
     }
@@ -91,8 +86,11 @@ def get_experiment(experiment_id: str) -> dict:
 
 @router.delete("/experiments/{experiment_id}")
 def delete_experiment(experiment_id: str) -> dict:
-    if active_model.get_active_experiment_id() == experiment_id:
-        active_model.clear_active()
+    exp = registry.get_experiment(experiment_id)
+    if exp is not None:
+        task = exp.get("target_task", "turbidity_prediction")
+        if active_model.get_active_experiment_id(task) == experiment_id:
+            active_model.clear_active(task)
     if not registry.delete_experiment(experiment_id):
         raise HTTPException(status_code=404, detail="实验不存在")
     return {"deleted": experiment_id}
@@ -100,19 +98,16 @@ def delete_experiment(experiment_id: str) -> dict:
 
 @router.post("/experiments/{experiment_id}/activate")
 def activate_experiment(experiment_id: str) -> dict:
-    """将实验设为出水浊度预测的当前模型，替换 mock（仅表格模型）。"""
-    exp = registry.get_experiment(experiment_id)
-    if exp is not None and exp.get("target_task") != "turbidity_prediction":
-        raise HTTPException(status_code=400, detail="图像模型暂不支持激活到矾花评估页，当前仅用于训练与对比")
+    """将实验设为对应任务的当前模型：表格→出水浊度预测/加药推荐；图像→矾花评估。"""
     try:
-        active_model.set_active(experiment_id)
+        task = active_model.set_active(experiment_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"active_experiment_id": experiment_id}
+    return {"active_experiment_id": experiment_id, "task": task}
 
 
 @router.post("/deactivate")
-def deactivate() -> dict:
-    """恢复使用内置 mock 浊度模型。"""
-    active_model.clear_active()
+def deactivate(task: str = "turbidity_prediction") -> dict:
+    """恢复某任务使用内置 mock 模型。"""
+    active_model.clear_active(task)
     return {"active_experiment_id": None}
