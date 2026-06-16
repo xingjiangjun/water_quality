@@ -114,7 +114,12 @@ async function showDetail(exp: Experiment) {
 async function activate(exp: Experiment) {
   try {
     await activateExperiment(exp.experiment_id)
-    const where = exp.dataset_name === 'train_image_forward' ? '矾花图像评估' : '出水浊度预测/加药推荐'
+    const where =
+      exp.dataset_name === 'train_image_forward'
+        ? '矾花图像评估'
+        : exp.dataset_name === 'train_multimodal'
+          ? '多模态预测'
+          : '出水浊度预测/加药推荐'
     ElMessage.success(`已将「${exp.name}」设为${where}的当前模型`)
     await refreshExperiments()
   } catch {
@@ -352,15 +357,8 @@ const importanceOption = computed<EChartsOption>(() => {
             <el-table-column label="操作" width="170" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" :icon="Histogram" @click="showDetail(row)">详情</el-button>
-                <el-tooltip
-                  v-if="!row.is_active && row.dataset_name === 'train_multimodal'"
-                  content="多模态模型需同时输入水质与图像，暂无对应页面，仅训练对比"
-                  placement="top"
-                >
-                  <span><el-button size="small" type="primary" disabled>激活</el-button></span>
-                </el-tooltip>
                 <el-button
-                  v-else-if="!row.is_active"
+                  v-if="!row.is_active"
                   size="small"
                   type="primary"
                   :disabled="row.is_baseline"

@@ -133,6 +133,7 @@ python scripts/extract_and_upload.py --video-dir "D:\floc_videos" \
 | `/prediction/turbidity` | 出水浊度预测 | t 时刻水质 + 投药量 → t + 48 min 出水浊度 |
 | `/recommendation/dosage` | 加药量推荐 | 目标出水浊度 → 推荐剂量 + 候选剂量曲线 |
 | `/assessment/floc-image` | 矾花图像评估 | 上传图像 → 状态评估 + 出水浊度预测（图像时刻 + 24 min） |
+| `/prediction/multimodal` | 多模态预测 | t 水质投药 + t+24min 矾花图像 → t+48min 出水浊度（需激活多模态模型，实验性） |
 | `/data/management` | 数据管理 | 四类核心数据 mock 展示 |
 | `/data/schema` | 字段与数据集 | 8 张规划数据表的字段定义 |
 | `/model` | 模型中心 | 模型训练（多框架对比 + 激活）/ 模型状态 |

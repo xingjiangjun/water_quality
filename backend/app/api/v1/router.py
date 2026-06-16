@@ -7,6 +7,7 @@ from app.api.v1 import (
     image_pipeline,
     images,
     model_status,
+    multimodal,
     pipeline,
     predictions,
     training,
@@ -18,6 +19,7 @@ api_router.include_router(health.router)
 api_router.include_router(predictions.router)
 api_router.include_router(dosage.router)
 api_router.include_router(images.router)
+api_router.include_router(multimodal.router)
 api_router.include_router(datasets.router)
 api_router.include_router(pipeline.router)
 api_router.include_router(videos.router)

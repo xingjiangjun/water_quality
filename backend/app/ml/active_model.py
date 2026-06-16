@@ -25,9 +25,13 @@ FLOC_FEATURES = {
     "brightness_mean", "brightness_std", "texture_entropy", "edge_density", "sharpness",
 }
 
+# 多模态评估时同时提供水质（表单）+ 矾花特征（图像）
+MULTIMODAL_FEATURES = PREDICTABLE_FEATURES | FLOC_FEATURES
+
 TASK_FEATURES = {
     "turbidity_prediction": PREDICTABLE_FEATURES,
     "floc_assessment": FLOC_FEATURES,
+    "multimodal": MULTIMODAL_FEATURES,
 }
 
 
@@ -128,3 +132,7 @@ def predict_turbidity(feature_values: dict[str, float]) -> dict[str, Any] | None
 
 def predict_floc(feature_values: dict[str, float]) -> dict[str, Any] | None:
     return _predict(feature_values, "floc_assessment")
+
+
+def predict_multimodal(feature_values: dict[str, float]) -> dict[str, Any] | None:
+    return _predict(feature_values, "multimodal")

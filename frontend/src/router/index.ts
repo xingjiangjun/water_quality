@@ -34,6 +34,12 @@ const router = createRouter({
           meta: { title: '矾花图像评估' }
         },
         {
+          path: 'prediction/multimodal',
+          name: 'multimodal-prediction',
+          component: () => import('@/views/MultimodalPredictionView.vue'),
+          meta: { title: '多模态预测' }
+        },
+        {
           path: 'data',
           name: 'data-center',
           component: () => import('@/views/DataCenterView.vue'),
