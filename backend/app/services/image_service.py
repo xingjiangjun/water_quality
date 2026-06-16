@@ -44,7 +44,6 @@ async def assess_floc_image(
     image_time: datetime,
     camera_id: str,
     camera_position: str,
-    coagulant_dosage: float | None = None,
 ) -> FlocImageAssessmentResponse:
     extension = Path(file.filename or "").suffix.lower()
     if extension not in ALLOWED_IMAGE_EXTENSIONS:
@@ -69,7 +68,7 @@ async def assess_floc_image(
         feats = floc_features.extract_features(save_path)
         quality = frame_quality.assess_frame(save_path)
     except Exception:  # noqa: BLE001 个别坏图回退 mock
-        return _mock_response(file, content, image_id, image_time, target_time, coagulant_dosage)
+        return _mock_response(file, content, image_id, image_time, target_time)
 
     # 用激活的矾花模型预测出水浊度；未激活则回退 mock
     trained = active_model.predict_floc(feats)
@@ -96,7 +95,7 @@ async def assess_floc_image(
         )
 
     # 无激活模型：真实特征 + mock 预测（仅演示），明确标注
-    mock = floc_image_model.assess_floc_image(file.filename or image_id, len(content), coagulant_dosage)
+    mock = floc_image_model.assess_floc_image(file.filename or image_id, len(content))
     return FlocImageAssessmentResponse(
         image_id=image_id, image_time=image_time, target_time=target_time,
         image_quality_score=quality["quality_score"],
@@ -109,9 +108,9 @@ async def assess_floc_image(
     )
 
 
-def _mock_response(file, content, image_id, image_time, target_time, coagulant_dosage):
+def _mock_response(file, content, image_id, image_time, target_time):
     """特征提取失败时的完全 mock 回退。"""
-    result = floc_image_model.assess_floc_image(file.filename or image_id, len(content), coagulant_dosage)
+    result = floc_image_model.assess_floc_image(file.filename or image_id, len(content))
     return FlocImageAssessmentResponse(
         image_id=image_id, image_time=image_time, target_time=target_time,
         image_quality_score=result["image_quality_score"],

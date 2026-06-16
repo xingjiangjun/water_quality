@@ -11,12 +11,7 @@ import type { FlocImageAssessmentResponse } from '@/types/image'
 const form = reactive({
   image_time: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
   camera_id: 'CAM-01',
-  camera_position: '絮凝池末端',
-  raw_turbidity: null as number | null,
-  raw_temperature: null as number | null,
-  raw_ph: null as number | null,
-  flow_rate: null as number | null,
-  coagulant_dosage: null as number | null
+  camera_position: '絮凝池末端'
 })
 
 const selectedFile = ref<File | null>(null)
@@ -125,33 +120,12 @@ function formatTime(value?: string) {
               <el-input v-model="form.camera_position" />
             </el-form-item>
 
-            <el-collapse class="context-collapse">
-              <el-collapse-item title="可选：同期水质上下文" name="context">
-                <el-form-item label="原水浊度">
-                  <el-input-number v-model="form.raw_turbidity" :min="0" style="width: 100%">
-                    <template #suffix>NTU</template>
-                  </el-input-number>
-                </el-form-item>
-                <el-form-item label="原水温度">
-                  <el-input-number v-model="form.raw_temperature" :min="0" :max="40" style="width: 100%">
-                    <template #suffix>℃</template>
-                  </el-input-number>
-                </el-form-item>
-                <el-form-item label="原水 pH">
-                  <el-input-number v-model="form.raw_ph" :min="0" :max="14" :step="0.1" style="width: 100%" />
-                </el-form-item>
-                <el-form-item label="处理水量">
-                  <el-input-number v-model="form.flow_rate" :min="0" style="width: 100%">
-                    <template #suffix>m³/h</template>
-                  </el-input-number>
-                </el-form-item>
-                <el-form-item label="投药量">
-                  <el-input-number v-model="form.coagulant_dosage" :min="0" style="width: 100%">
-                    <template #suffix>mg/L</template>
-                  </el-input-number>
-                </el-form-item>
-              </el-collapse-item>
-            </el-collapse>
+            <el-alert
+              type="info"
+              :closable="false"
+              title="本页仅基于矾花图像评估。需结合水质投药一起预测时，请用「多模态预测」页。"
+              class="assess-hint"
+            />
 
             <el-button
               type="primary"
@@ -253,8 +227,7 @@ function formatTime(value?: string) {
   margin-top: 16px;
 }
 
-.context-collapse {
-  border: none;
+.assess-hint {
   margin-bottom: 4px;
 }
 
