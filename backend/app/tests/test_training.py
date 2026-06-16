@@ -25,13 +25,28 @@ def _has_dataset() -> bool:
 
 def test_list_algorithms_includes_baselines_and_frameworks():
     algos = {a["name"] for a in client.get("/api/v1/training/algorithms").json()}
-    assert {"persistence_baseline", "linear_regression", "lightgbm", "catboost", "xgboost", "random_forest"} <= algos
+    assert {"persistence_baseline", "linear_regression", "lightgbm", "catboost",
+            "xgboost", "random_forest", "mlp"} <= algos
 
 
 def test_datasets_have_feature_catalog():
     body = client.get("/api/v1/training/datasets").json()
     assert "feature_catalog" in body
     assert any(f["name"] == "raw_turbidity" for f in body["feature_catalog"])
+
+
+def test_mlp_trains_on_tabular():
+    """MLP（无需 torch）能在表格数据上训练。"""
+    if not _has_dataset():
+        pytest.skip("需要 train_tabular_forward.csv")
+    resp = client.post(
+        "/api/v1/training/experiments",
+        json={"name": "测试MLP", "algorithm": "mlp", "features": DEFAULT_FEATURES},
+    )
+    assert resp.status_code == 200
+    eid = resp.json()["experiment_id"]
+    assert resp.json()["test_metrics"]["mae"] >= 0
+    client.delete(f"/api/v1/training/experiments/{eid}")
 
 
 @pytest.mark.skipif(not _has_dataset(), reason="需要流水线先生成 train_tabular_forward.csv")

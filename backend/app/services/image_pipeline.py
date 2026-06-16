@@ -118,6 +118,9 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
     df = pd.DataFrame(rows, columns=columns)
     df.to_csv(TRAIN_IMAGE_PATH, index=False)
 
+    # 顺带生成多模态训练集（图像样本 + t = τ-24 时刻的水质投药）
+    multimodal = _build_multimodal(df)
+
     report = {
         "run_time": datetime.now().isoformat(timespec="seconds"),
         "stats": {
@@ -132,12 +135,42 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
             "label_start": str(df["target_time"].min()) if len(df) else None,
             "label_end": str(df["target_time"].max()) if len(df) else None,
             "turbidity_mean": round(float(df["target_effluent_turbidity"].mean()), 4) if len(df) else None,
+            "multimodal_rows": multimodal,
         },
         "feature_columns": FEATURE_COLUMNS,
         "output": str(TRAIN_IMAGE_PATH),
     }
     LAST_RUN_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2))
     return report
+
+
+# 多模态特征：t 时刻水质+投药 + τ 时刻矾花特征
+SENSOR_FEATURES = ["raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"]
+TRAIN_MULTIMODAL_PATH = PROCESSED_DIR / "train_multimodal.csv"
+
+
+def _build_multimodal(image_df: pd.DataFrame) -> int:
+    """图像样本 + 基准时刻 t=τ-24 的水质投药 → train_multimodal.csv。需 merged_sensor。"""
+    if image_df.empty or not MERGED_PATH.exists():
+        return 0
+    merged = pd.read_csv(MERGED_PATH, parse_dates=["timestamp"])
+    merged["k"] = merged["timestamp"].dt.floor("min")
+    sensor = merged.dropna(subset=SENSOR_FEATURES).drop_duplicates("k").set_index("k")[SENSOR_FEATURES]
+
+    img = image_df.copy()
+    img["base_time"] = pd.to_datetime(img["image_time"]) - pd.Timedelta(minutes=24)
+    img["k"] = img["base_time"].dt.floor("min")
+    joined = img.join(sensor, on="k", how="inner")
+    if joined.empty:
+        TRAIN_MULTIMODAL_PATH.unlink(missing_ok=True)
+        return 0
+
+    cols = (
+        ["base_time", "image_time", "target_time", "image_id"]
+        + SENSOR_FEATURES + FEATURE_COLUMNS + ["target_effluent_turbidity"]
+    )
+    joined[cols].to_csv(TRAIN_MULTIMODAL_PATH, index=False)
+    return int(len(joined))
 
 
 def get_last_run() -> dict[str, Any] | None:

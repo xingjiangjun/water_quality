@@ -57,6 +57,12 @@ _IMAGE_FEATURES: list[dict[str, Any]] = [
     ]
 ]
 
+# 多模态特征 = 水质投药（取表格的前 5 个建议特征）+ 矾花特征
+_MULTIMODAL_FEATURES = [
+    f for f in _TABULAR_FEATURES if f["name"] in
+    {"raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"}
+] + _IMAGE_FEATURES
+
 # 数据集配置：时间列 + 特征目录
 DATASET_CONFIGS: dict[str, dict[str, Any]] = {
     "train_tabular_forward": {
@@ -70,6 +76,12 @@ DATASET_CONFIGS: dict[str, dict[str, Any]] = {
         "time_column": "image_time",
         "feature_catalog": _IMAGE_FEATURES,
         "target_task": "floc_assessment",
+    },
+    "train_multimodal": {
+        "title": "多模态训练集（水质 + 投药 + 矾花 → 出水浊度）",
+        "time_column": "base_time",
+        "feature_catalog": _MULTIMODAL_FEATURES,
+        "target_task": "multimodal",  # 暂不支持激活（需同时输入水质与图像）
     },
 }
 

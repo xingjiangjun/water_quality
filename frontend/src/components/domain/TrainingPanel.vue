@@ -143,6 +143,12 @@ async function remove(exp: Experiment) {
   await refreshExperiments()
 }
 
+function datasetTag(name: string): { label: string; type: 'primary' | 'success' | 'warning' } {
+  if (name === 'train_image_forward') return { label: '图像', type: 'success' }
+  if (name === 'train_multimodal') return { label: '多模态', type: 'warning' }
+  return { label: '表格', type: 'primary' }
+}
+
 function featureLabel(name: string) {
   for (const d of datasets.value) {
     const f = d.feature_catalog.find((x) => x.name === name)
@@ -324,8 +330,8 @@ const importanceOption = computed<EChartsOption>(() => {
                   <el-tag v-if="row.is_baseline" type="info" size="small" effect="plain">基线</el-tag>
                 </div>
                 <div class="exp-sub">
-                  <el-tag size="small" effect="plain" :type="row.dataset_name === 'train_image_forward' ? 'success' : 'primary'">
-                    {{ row.dataset_name === 'train_image_forward' ? '图像' : '表格' }}
+                  <el-tag size="small" effect="plain" :type="datasetTag(row.dataset_name).type">
+                    {{ datasetTag(row.dataset_name).label }}
                   </el-tag>
                   {{ row.algorithm_label }} · {{ dayjs(row.created_at).format('MM-DD HH:mm') }}
                 </div>
@@ -346,8 +352,15 @@ const importanceOption = computed<EChartsOption>(() => {
             <el-table-column label="操作" width="170" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" :icon="Histogram" @click="showDetail(row)">详情</el-button>
+                <el-tooltip
+                  v-if="!row.is_active && row.dataset_name === 'train_multimodal'"
+                  content="多模态模型需同时输入水质与图像，暂无对应页面，仅训练对比"
+                  placement="top"
+                >
+                  <span><el-button size="small" type="primary" disabled>激活</el-button></span>
+                </el-tooltip>
                 <el-button
-                  v-if="!row.is_active"
+                  v-else-if="!row.is_active"
                   size="small"
                   type="primary"
                   :disabled="row.is_baseline"

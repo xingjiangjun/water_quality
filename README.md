@@ -142,7 +142,8 @@ python scripts/extract_and_upload.py --video-dir "D:\floc_videos" \
 
 用流水线产出的 `train_tabular_forward` 训练出水浊度正向模型，支持横向对比：
 
-- **框架**：持值/线性基线 + LightGBM / CatBoost / XGBoost / 随机森林
+- **数据集**：表格（水质+投药）/ 图像（矾花特征）/ 多模态（两者融合），训练页可切换
+- **框架**：持值/线性基线 + LightGBM / CatBoost / XGBoost / 随机森林 + MLP / TabNet / FT-Transformer（深度框架自动用 GPU）
 - **配置**：选特征、调超参、设训练/测试比例（按时间顺序切分，不打乱）
 - **评估**：MAE / RMSE / R² / 达标率 + 预测散点 + 特征重要度
 - **激活**：把某个实验设为当前模型，**出水浊度预测与加药推荐立即改用它**（替换 mock）；
