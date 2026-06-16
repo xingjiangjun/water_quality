@@ -4,6 +4,7 @@ from app.api.v1 import (
     datasets,
     dosage,
     health,
+    image_pipeline,
     images,
     model_status,
     pipeline,
@@ -20,5 +21,6 @@ api_router.include_router(images.router)
 api_router.include_router(datasets.router)
 api_router.include_router(pipeline.router)
 api_router.include_router(videos.router)
+api_router.include_router(image_pipeline.router)
 api_router.include_router(training.router)
 api_router.include_router(model_status.router)

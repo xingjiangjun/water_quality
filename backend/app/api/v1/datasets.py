@@ -57,10 +57,11 @@ def export_processed(kind: str) -> FileResponse:
     mapping = {
         "train": Path("storage/processed/train_tabular_forward.csv"),
         "merged": Path("storage/processed/merged_sensor.csv"),
+        "image": Path("storage/processed/train_image_forward.csv"),
     }
     path = mapping.get(kind)
     if path is None:
-        raise HTTPException(status_code=404, detail="可下载类型仅支持 train / merged")
+        raise HTTPException(status_code=404, detail="可下载类型仅支持 train / merged / image")
     if not path.exists():
         raise HTTPException(status_code=404, detail="尚未生成该文件，请先运行数据清洗流水线")
     return FileResponse(path, filename=path.name, media_type="text/csv")

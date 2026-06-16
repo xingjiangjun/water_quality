@@ -1,6 +1,6 @@
 <script setup lang="ts">
-/** 图像数据处理：视频抽帧已启用；质量筛查/特征提取/对齐为后续环节。 */
-import { computed, onMounted, reactive, ref } from 'vue'
+/** 图像数据处理：抽帧 → 质量筛查 → 特征提取 → 滞后对齐 → 输出训练集。 */
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
 import {
@@ -8,6 +8,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Close,
+  Download,
+  Loading,
+  MagicStick,
   Picture,
   Scissor,
   Search,
@@ -17,20 +20,25 @@ import {
   deleteVideo,
   deleteVideoFileOnly,
   extractFrames,
+  fetchImagePipelineLastRun,
+  fetchImagePipelineStatus,
   frameUrl,
+  imageDatasetUrl,
   listFrames,
   listVideos,
+  runImagePipeline,
   screenFrames,
   uploadVideo
 } from '@/api/videos'
+import type { ImagePipelineReport } from '@/api/videos'
 import type { FrameInfo, VideoInfo } from '@/types/video'
 
 const stages = [
   { title: '视频抽帧', desc: '按间隔抽帧并分配绝对时间戳', icon: '🎞', enabled: true },
   { title: '质量筛查', desc: '模糊、过曝、过暗自动检测', icon: '🔍', enabled: true },
-  { title: '特征提取', desc: '矾花数量/面积/纹理/embedding', icon: '🧮', enabled: false },
-  { title: '滞后对齐', desc: 'τ 对齐 τ + 24 min 出水浊度', icon: '⏱', enabled: false },
-  { title: '输出训练表', desc: '生成 train_image_forward', icon: '📤', enabled: false }
+  { title: '特征提取', desc: '矾花数量/面积/纹理/边缘等', icon: '🧮', enabled: true },
+  { title: '滞后对齐', desc: 'τ 对齐 τ + 24 min 出水浊度', icon: '⏱', enabled: true },
+  { title: '输出训练表', desc: '生成 train_image_forward', icon: '📤', enabled: true }
 ]
 
 const videos = ref<VideoInfo[]>([])
@@ -65,7 +73,66 @@ const extractForm = reactive({
   camera_id: 'CAM-01'
 })
 
-onMounted(refresh)
+// 图像特征流水线状态
+const imageReport = ref<ImagePipelineReport | null>(null)
+const imageRunning = ref(false)
+const imageProgress = ref<{ current: number; total: number; message: string } | null>(null)
+let imagePoll: number | null = null
+
+function stopImagePoll() {
+  if (imagePoll !== null) {
+    window.clearInterval(imagePoll)
+    imagePoll = null
+  }
+}
+
+async function pollImageStatus() {
+  const s = await fetchImagePipelineStatus()
+  if (s.status === 'running') {
+    imageRunning.value = true
+    imageProgress.value = s.progress
+  } else {
+    imageRunning.value = false
+    imageProgress.value = null
+    stopImagePoll()
+    if (s.status === 'done' && s.report) {
+      imageReport.value = s.report
+      ElMessage.success(`特征提取完成：训练样本 ${s.report.stats.train_rows} 行`)
+    } else if (s.status === 'error') {
+      ElMessage.error(`特征提取失败：${s.error}`)
+    }
+  }
+}
+
+function downloadImageDataset() {
+  window.open(imageDatasetUrl(), '_blank')
+}
+
+async function runFeaturePipeline() {
+  try {
+    const s = await runImagePipeline()
+    imageRunning.value = true
+    imageProgress.value = s.progress
+    ElMessage.success('特征提取任务已在后台启动，可自由切换页面')
+    stopImagePoll()
+    imagePoll = window.setInterval(() => pollImageStatus().catch(() => {}), 2000)
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  }
+}
+
+onMounted(async () => {
+  await refresh()
+  const [lastRun, status] = await Promise.all([fetchImagePipelineLastRun(), fetchImagePipelineStatus()])
+  imageReport.value = lastRun
+  if (status.status === 'running') {
+    imageRunning.value = true
+    imageProgress.value = status.progress
+    imagePoll = window.setInterval(() => pollImageStatus().catch(() => {}), 2000)
+  }
+})
+
+onBeforeUnmount(stopImagePoll)
 
 async function refresh() {
   loading.value = true
@@ -242,6 +309,62 @@ function formatSize(bytes: number) {
         <div class="stage-icon">{{ stage.icon }}</div>
         <div class="stage-title">{{ stage.title }}</div>
         <div class="stage-desc">{{ stage.desc }}</div>
+      </div>
+    </div>
+
+    <div class="glass-card is-static section-card">
+      <div class="feat-head">
+        <h3 class="card-title feat-title">特征提取与滞后对齐</h3>
+        <div class="feat-actions">
+          <el-button
+            type="primary"
+            :icon="MagicStick"
+            :loading="imageRunning"
+            @click="runFeaturePipeline"
+          >
+            {{ imageRunning ? '提取中…' : '提取特征并生成训练集' }}
+          </el-button>
+          <el-button
+            v-if="imageReport && imageReport.stats.train_rows > 0"
+            :icon="Download"
+            @click="downloadImageDataset"
+          >
+            下载 train_image_forward
+          </el-button>
+        </div>
+      </div>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="对合格帧提取矾花特征（数量/面积/直径/纹理/边缘等），按帧时刻 τ 对齐 τ + 24 min 出水浊度，生成图像训练集。需先在「数据处理」生成 merged_sensor（出水浊度来源）。"
+        class="hint-alert"
+      />
+      <div v-if="imageRunning && imageProgress" class="feat-progress">
+        <el-icon class="is-loading"><Loading /></el-icon>
+        {{ imageProgress.message || '处理中…' }}
+        <el-progress
+          v-if="imageProgress.total"
+          :percentage="Math.round((imageProgress.current / imageProgress.total) * 100)"
+          :stroke-width="6"
+          class="feat-progress-bar"
+        />
+      </div>
+      <div v-if="imageReport" class="feat-stats">
+        <div class="feat-stat"><div class="feat-stat-num metric-value">{{ imageReport.stats.extracted_features }}</div><div class="feat-stat-label">提特征帧数</div></div>
+        <div class="feat-stat"><div class="feat-stat-num metric-value">{{ imageReport.stats.train_rows }}</div><div class="feat-stat-label">训练样本（含标签）</div></div>
+        <div class="feat-stat">
+          <div class="feat-stat-num metric-value">{{ imageReport.stats.turbidity_mean ?? '—' }}</div>
+          <div class="feat-stat-label">标签出水浊度均值 NTU</div>
+        </div>
+        <div class="feat-stat feat-stat-wide">
+          <div class="feat-stat-range">
+            {{ imageReport.stats.label_start ? dayjs(imageReport.stats.label_start).format('MM-DD HH:mm') : '—' }}
+            ~
+            {{ imageReport.stats.label_end ? dayjs(imageReport.stats.label_end).format('MM-DD HH:mm') : '—' }}
+          </div>
+          <div class="feat-stat-label">标签时段（受出水浊度数据覆盖限制）</div>
+        </div>
       </div>
     </div>
 
@@ -535,6 +658,66 @@ function formatSize(bytes: number) {
 
 .hint-alert {
   margin-bottom: 14px;
+}
+
+.feat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.feat-title {
+  margin-bottom: 12px;
+}
+
+.feat-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.feat-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--wq-cyan);
+  margin-bottom: 12px;
+}
+
+.feat-progress-bar {
+  flex: 1;
+  max-width: 320px;
+}
+
+.feat-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.feat-stat {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: rgba(13, 30, 58, 0.5);
+  border: 1px solid var(--wq-border);
+  text-align: center;
+}
+
+.feat-stat-num {
+  font-size: 26px;
+}
+
+.feat-stat-range {
+  font-size: 15px;
+  font-family: monospace;
+  color: var(--wq-cyan);
+  margin-top: 4px;
+}
+
+.feat-stat-label {
+  font-size: 11px;
+  color: var(--wq-text-secondary);
+  margin-top: 4px;
 }
 
 .video-upload :deep(.el-upload-dragger) {
