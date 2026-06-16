@@ -247,9 +247,6 @@ const importanceOption = computed<EChartsOption>(() => {
               <div v-if="currentDataset" class="algo-desc">
                 {{ currentDataset.rows }} 行 ·
                 {{ dayjs(currentDataset.start).format('YYYY-MM-DD') }} ~ {{ dayjs(currentDataset.end).format('YYYY-MM-DD') }}
-                <span v-if="currentDataset.target_task === 'floc_assessment'" class="dataset-tip">
-                  · 图像模型用于矾花评估（暂仅训练对比，未接入预测页）
-                </span>
               </div>
             </el-form-item>
 
@@ -323,7 +320,7 @@ const importanceOption = computed<EChartsOption>(() => {
             type="info"
             :closable="false"
             show-icon
-            title="数据不全时各框架的高低仅供参考；待全量数据到位后，固定特征与切分重跑即可公平对比。激活的模型将用于出水浊度预测与加药推荐。"
+            title="数据不全时各框架的高低仅供参考；待全量数据到位后，固定特征与切分重跑即可公平对比。激活后：表格模型→出水浊度预测/加药推荐，图像模型→矾花评估，多模态模型→多模态预测。"
             class="compare-hint"
           />
           <el-table :data="sortedExperiments" size="small" :empty-text="hasDataset ? '尚无实验，左侧配置后点击开始训练' : '请先生成训练数据'">
@@ -448,9 +445,6 @@ const importanceOption = computed<EChartsOption>(() => {
   line-height: 1.6;
 }
 
-.dataset-tip {
-  color: #e6a23c;
-}
 
 .feature-list {
   display: flex;

@@ -13,7 +13,9 @@ from typing import Any
 
 import joblib
 
-MODELS_DIR = Path("storage/models")
+# 锚定到 backend 根目录的绝对路径，避免不同启动目录导致模型"消失"
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+MODELS_DIR = _BACKEND_ROOT / "storage" / "models"
 EXPERIMENTS_PATH = MODELS_DIR / "experiments.json"
 
 

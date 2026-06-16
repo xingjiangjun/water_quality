@@ -11,7 +11,7 @@ from typing import Any
 
 from app.ml import registry
 
-ACTIVE_PATH = Path("storage/models/active.json")
+ACTIVE_PATH = Path(__file__).resolve().parents[2] / "storage" / "models" / "active.json"
 
 # 出水浊度预测时可获得的特征（投药泵流量已折算为 kg/kt）
 PREDICTABLE_FEATURES = {

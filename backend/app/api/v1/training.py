@@ -57,15 +57,17 @@ def create_experiment(request: TrainRequest) -> dict:
 @router.get("/experiments")
 def list_experiments() -> dict:
     """实验列表（不含散点数据），按各自任务标注是否激活。"""
-    active_turbidity = active_model.get_active_experiment_id("turbidity_prediction")
-    active_floc = active_model.get_active_experiment_id("floc_assessment")
-    active_by_task = {"turbidity_prediction": active_turbidity, "floc_assessment": active_floc}
+    active_by_task = {
+        "turbidity_prediction": active_model.get_active_experiment_id("turbidity_prediction"),
+        "floc_assessment": active_model.get_active_experiment_id("floc_assessment"),
+        "multimodal": active_model.get_active_experiment_id("multimodal"),
+    }
     experiments = [
         {k: v for k, v in exp.items() if k != "scatter"}
         | {"is_active": exp["experiment_id"] == active_by_task.get(exp.get("target_task", "turbidity_prediction"))}
         for exp in registry.list_experiments()
     ]
-    return {"experiments": experiments, "active_experiment_id": active_turbidity, "active_floc_id": active_floc}
+    return {"experiments": experiments, "active_experiment_id": active_by_task["turbidity_prediction"]}
 
 
 @router.get("/experiments/{experiment_id}")
