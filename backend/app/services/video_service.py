@@ -461,21 +461,19 @@ def list_frames(video_id: str) -> list[dict[str, Any]]:
 
 # ---------- 服务器端批量抽帧（硬盘插服务器，网页触发） ----------
 
-def peek_source(path: str) -> dict[str, Any]:
-    """查看某目录有多少可抽帧的视频（内网环境，直接按用户填的路径，不做白名单）。"""
-    p = Path(path).expanduser()
-    videos = (
-        sorted(x for x in p.iterdir() if x.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS)
-        if p.is_dir() else []
-    )
-    return {"path": str(p), "exists": p.is_dir(), "video_count": len(videos)}
-
-
-def default_source_dir() -> str:
+def list_video_sources() -> list[dict[str, Any]]:
+    """列出配置的视频源目录及各自的视频数量，供前端下拉选择。"""
     from app.core.config import get_settings
 
-    dirs = get_settings().video_source_dir_list
-    return dirs[0] if dirs else "storage/floc_videos"
+    result: list[dict[str, Any]] = []
+    for d in get_settings().video_source_dir_list:
+        path = Path(d).expanduser()
+        videos = (
+            sorted(x for x in path.iterdir() if x.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS)
+            if path.is_dir() else []
+        )
+        result.append({"path": str(path), "exists": path.is_dir(), "video_count": len(videos)})
+    return result
 
 
 _batch_lock = threading.Lock()

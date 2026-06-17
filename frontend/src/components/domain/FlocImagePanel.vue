@@ -23,17 +23,17 @@ import {
   fetchBatchExtractStatus,
   fetchImagePipelineLastRun,
   fetchImagePipelineStatus,
-  fetchSourceInfo,
   frameUrl,
   imageDatasetUrl,
   listFrames,
+  listVideoSources,
   listVideos,
   runImagePipeline,
   screenFrames,
   startBatchExtract,
   uploadVideo
 } from '@/api/videos'
-import type { ImagePipelineReport } from '@/api/videos'
+import type { ImagePipelineReport, VideoSource } from '@/api/videos'
 import type { FrameInfo, VideoInfo } from '@/types/video'
 
 const stages = [
@@ -125,22 +125,12 @@ async function runFeaturePipeline() {
 }
 
 // 服务器端批量抽帧
+const sources = ref<VideoSource[]>([])
 const batchForm = reactive({ source: '', interval_seconds: 300, time_offset: -59, camera_id: 'CAM-01', screen: true })
-const sourceVideoCount = ref<number | null>(null)
 const batchRunning = ref(false)
 const batchProgress = ref<{ current: number; total: number; message: string } | null>(null)
 const batchSummary = ref<{ total: number; extracted: number; skipped: number; frames: number } | null>(null)
 let batchPoll: number | null = null
-
-async function checkSource() {
-  if (!batchForm.source) return
-  try {
-    const info = await fetchSourceInfo(batchForm.source)
-    sourceVideoCount.value = info.exists ? info.video_count : -1
-  } catch {
-    sourceVideoCount.value = -1
-  }
-}
 
 function stopBatchPoll() {
   if (batchPoll !== null) {
@@ -187,15 +177,15 @@ async function runBatchExtract() {
 
 onMounted(async () => {
   await refresh()
-  const [lastRun, status, defaultInfo, batchStatus] = await Promise.all([
+  const [lastRun, status, srcs, batchStatus] = await Promise.all([
     fetchImagePipelineLastRun(),
     fetchImagePipelineStatus(),
-    fetchSourceInfo(''),
+    listVideoSources(),
     fetchBatchExtractStatus()
   ])
   imageReport.value = lastRun
-  batchForm.source = defaultInfo.path
-  sourceVideoCount.value = defaultInfo.exists ? defaultInfo.video_count : -1
+  sources.value = srcs
+  if (srcs.length) batchForm.source = srcs[0].path
   if (status.status === 'running') {
     imageRunning.value = true
     imageProgress.value = status.progress
@@ -477,40 +467,36 @@ function formatSize(bytes: number) {
         type="success"
         :closable="false"
         show-icon
-        title="硬盘插到服务器后，填写其在服务器上的目录路径即可批量抽帧入库，无需上传视频。文件名形如 video_20250908_222010 时自动解析起始时间；已抽过的视频自动跳过。"
+        title="硬盘插到服务器后，把挂载点加入后端 VIDEO_SOURCE_DIRS，这里选目录即可批量抽帧入库，无需上传视频。文件名形如 video_20250908_222010 时自动解析起始时间；已抽过的视频自动跳过。"
         class="hint-alert"
       />
-      <el-form label-width="92px" class="batch-form">
+      <el-form inline class="batch-form">
         <el-form-item label="视频源目录">
-          <div class="source-row">
-            <el-input
-              v-model="batchForm.source"
-              placeholder="服务器上的视频目录，如 /mnt/floc_drive"
-              @blur="checkSource"
+          <el-select v-model="batchForm.source" style="width: 280px" placeholder="选择服务器目录">
+            <el-option
+              v-for="s in sources"
+              :key="s.path"
+              :label="`${s.path}（${s.exists ? s.video_count + ' 个视频' : '未挂载'}）`"
+              :value="s.path"
+              :disabled="!s.exists"
             />
-            <el-button @click="checkSource">检查</el-button>
-            <span v-if="sourceVideoCount !== null" class="source-count">
-              <span v-if="sourceVideoCount >= 0" class="ok">该目录有 {{ sourceVideoCount }} 个视频</span>
-              <span v-else class="bad">目录不存在或未挂载</span>
-            </span>
-          </div>
+          </el-select>
         </el-form-item>
-        <el-form-item label="抽帧间隔">
+        <el-form-item label="间隔">
           <el-input-number v-model="batchForm.interval_seconds" :min="1" :max="3600" size="small">
             <template #suffix>秒</template>
           </el-input-number>
-          <span class="param-hint">多久抽一帧（300=每 5 分钟一张，1 小时视频出 12 帧）</span>
         </el-form-item>
         <el-form-item label="时间偏移">
           <el-input-number v-model="batchForm.time_offset" :step="1" size="small">
             <template #suffix>秒</template>
           </el-input-number>
-          <span class="param-hint">修正相机画面时钟与文件名的差（你的相机约慢 59 秒，故填 -59）</span>
         </el-form-item>
-        <el-form-item label="相机号 / 筛查">
+        <el-form-item label="相机号">
           <el-input v-model="batchForm.camera_id" size="small" style="width: 100px" />
-          <el-switch v-model="batchForm.screen" size="small" class="screen-switch" />
-          <span class="param-hint">抽帧后顺带做质量筛查</span>
+        </el-form-item>
+        <el-form-item label="顺带筛查">
+          <el-switch v-model="batchForm.screen" size="small" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :icon="Scissor" :loading="batchRunning" @click="runBatchExtract">
@@ -825,34 +811,10 @@ function formatSize(bytes: number) {
   margin-bottom: 14px;
 }
 
-.source-row {
+.batch-form {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.source-count {
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.source-count .ok {
-  color: #4ade80;
-}
-
-.source-count .bad {
-  color: #f56c6c;
-}
-
-.param-hint {
-  font-size: 11px;
-  color: var(--wq-text-secondary);
-  margin-left: 10px;
-}
-
-.screen-switch {
-  margin-left: 10px;
 }
 
 .batch-summary {

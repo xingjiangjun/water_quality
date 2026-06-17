@@ -63,8 +63,8 @@ export interface VideoSource {
   video_count: number
 }
 
-export async function fetchSourceInfo(path: string): Promise<VideoSource> {
-  const { data } = await http.get<VideoSource>('/videos/source-info', { params: { path } })
+export async function listVideoSources(): Promise<VideoSource[]> {
+  const { data } = await http.get<VideoSource[]>('/videos/sources')
   return data
 }
 
