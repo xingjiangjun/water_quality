@@ -123,19 +123,47 @@ def _register(path: Path, name: str, source: str) -> dict[str, Any]:
     return entry
 
 
+def _check_free_disk() -> None:
+    from app.core.config import get_settings
+
+    min_free = int(get_settings().min_free_disk_gb * 1024**3)
+    try:
+        free = shutil.disk_usage(VIDEO_DIR.parent if VIDEO_DIR.exists() else ".").free
+    except OSError:
+        return
+    if free < min_free:
+        raise ValueError(f"服务器剩余磁盘不足（{free / 1024**3:.1f} GB），已拒绝以保护系统")
+
+
 def save_video(filename: str, fileobj: BinaryIO) -> dict[str, Any]:
+    from app.core.config import get_settings
+
     extension = Path(filename).suffix.lower()
     if extension not in ALLOWED_VIDEO_EXTENSIONS:
         raise ValueError("仅支持 mp4 / avi / mov / mkv 格式的视频文件")
 
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    _check_free_disk()
     dest = VIDEO_DIR / filename
     # 同名视频拒绝覆盖：防止误传覆盖大文件原片，需先在列表中删除旧视频
     if dest.exists():
         raise ValueError(f"同名视频已存在（{filename}），如需替换请先删除原视频再上传")
-    # 流式落盘，避免大视频占用内存
-    with dest.open("wb") as out:
-        shutil.copyfileobj(fileobj, out)
+    # 流式落盘并限制大小：超过上限即中止并删除，避免撑爆磁盘
+    max_bytes = int(get_settings().max_video_upload_gb * 1024**3)
+    written = 0
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = fileobj.read(8 * 1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > max_bytes:
+                    raise ValueError(f"视频超过上限 {get_settings().max_video_upload_gb} GB，已中止上传")
+                out.write(chunk)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     try:
         return _register(dest, filename, source="upload")
     except Exception:
@@ -468,12 +496,43 @@ def _count_videos(path: Path) -> int:
         return 0
 
 
+def _allowed_roots() -> list[Path]:
+    from app.core.config import get_settings
+
+    return get_settings().video_source_roots
+
+
+def _root_for(p: Path) -> Path | None:
+    """返回 p 所属的白名单根（p 在某个根之下或就是该根），否则 None。"""
+    for root in _allowed_roots():
+        if p == root or root in p.parents:
+            return root
+    return None
+
+
 def browse_dir(path: str | None) -> dict[str, Any]:
-    """浏览服务器目录：返回当前目录下的子文件夹（各含视频数）与上一级，供前端文件夹浏览器。"""
-    p = Path(path).expanduser() if path else Path.home()
-    if not p.is_dir():
-        p = Path.home()
-    p = p.resolve()
+    """浏览服务器目录，但**限定在白名单根目录内**。
+
+    path 为空 → 返回各允许根作为顶层入口；
+    path 在某个根之下 → 列子文件夹，"上一级" 最多回到该根（不能上溯到根以上）。
+    """
+    roots = _allowed_roots()
+    # 顶层：列出允许的根目录
+    if not path:
+        return {
+            "path": "", "parent": None,
+            "dirs": [
+                {"name": str(r), "path": str(r), "video_count": _count_videos(r)}
+                for r in roots if r.is_dir()
+            ],
+            "video_count": 0,
+            "is_root_list": True,
+        }
+    p = Path(path).expanduser().resolve()
+    root = _root_for(p)
+    if root is None or not p.is_dir():
+        # 越界或无效 → 退回顶层根列表
+        return browse_dir(None)
     dirs: list[dict[str, Any]] = []
     try:
         for child in sorted(p.iterdir(), key=lambda c: c.name.lower()):
@@ -481,8 +540,9 @@ def browse_dir(path: str | None) -> dict[str, Any]:
                 dirs.append({"name": child.name, "path": str(child), "video_count": _count_videos(child)})
     except (PermissionError, OSError):
         pass
-    parent = str(p.parent) if p != p.parent else None
-    return {"path": str(p), "parent": parent, "dirs": dirs, "video_count": _count_videos(p)}
+    # 在根处则上一级回到根列表（parent=""），否则回上级目录
+    parent = "" if p == root else str(p.parent)
+    return {"path": str(p), "parent": parent, "dirs": dirs, "video_count": _count_videos(p), "is_root_list": False}
 
 
 _batch_lock = threading.Lock()
@@ -503,11 +563,14 @@ def start_batch_extract(
     """启动后台批量抽帧任务：扫描白名单源目录所有视频，逐个抽帧入库（已抽过的跳过）。"""
     from datetime import timedelta
 
-    src = Path(source).expanduser()
+    src = Path(source).expanduser().resolve()
+    if _root_for(src) is None:
+        raise ValueError("视频源目录不在允许的根目录内（VIDEO_SOURCE_DIRS）")
     if not src.is_dir():
         raise ValueError(f"目录不存在或未挂载：{source}")
     if interval_seconds <= 0:
         raise ValueError("抽帧间隔必须大于 0 秒")
+    _check_free_disk()
 
     with _batch_lock:
         if _batch_state["status"] == "running":

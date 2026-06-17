@@ -62,6 +62,7 @@ export interface BrowseResult {
   parent: string | null
   dirs: { name: string; path: string; video_count: number }[]
   video_count: number
+  is_root_list?: boolean
 }
 
 export async function browseDir(path = ''): Promise<BrowseResult> {

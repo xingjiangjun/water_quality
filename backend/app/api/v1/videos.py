@@ -1,4 +1,5 @@
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -31,7 +32,10 @@ class BatchExtractRequest(BaseModel):
 
 @router.get("/browse")
 def browse_dir(path: str = "") -> dict:
-    """浏览服务器目录（文件夹浏览器）：返回子文件夹+视频数与上一级。path 为空从用户主目录开始。"""
+    """浏览服务器目录（文件夹浏览器）：返回子文件夹+视频数与上一级。
+
+    仅允许在 VIDEO_SOURCE_DIRS 白名单根目录内浏览；path 为空时返回根目录列表，
+    越界路径自动退回根列表。"""
     return video_service.browse_dir(path or None)
 
 
@@ -124,8 +128,17 @@ def ingest_init(request: IngestInitRequest) -> dict:
 @router.post("/ingest/{video_id}/frame")
 async def ingest_frame(video_id: str, index: int = Form(...), file: UploadFile = File(...)) -> dict:
     """上传单帧（0 基序号，服务器据此计算时刻并烧录水印）。"""
+    from app.core.constants import ALLOWED_IMAGE_EXTENSIONS, MAX_IMAGE_SIZE_BYTES
+
+    if Path(file.filename or "").suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="帧仅支持 jpg / jpeg / png / webp 图片")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="上传帧为空")
+    if len(content) > MAX_IMAGE_SIZE_BYTES:
+        raise HTTPException(status_code=400, detail="单帧超过 10 MB 限制")
     try:
-        video_service.ingest_frame(video_id, index, await file.read())
+        video_service.ingest_frame(video_id, index, content)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True}

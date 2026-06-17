@@ -543,10 +543,15 @@ function formatSize(bytes: number) {
     <el-dialog v-model="browserVisible" title="选择视频目录" width="600px" top="6vh">
       <div v-loading="browseLoading">
         <div class="browse-bar">
-          <el-button size="small" :icon="ArrowUp" :disabled="!browse?.parent" @click="navigate(browse?.parent ?? null)">
+          <el-button
+            size="small"
+            :icon="ArrowUp"
+            :disabled="browse?.parent == null"
+            @click="navigate(browse?.parent ?? null)"
+          >
             上一级
           </el-button>
-          <span class="browse-path">{{ browse?.path }}</span>
+          <span class="browse-path">{{ browse?.is_root_list ? '允许的视频根目录（VIDEO_SOURCE_DIRS）' : browse?.path }}</span>
         </div>
         <div class="browse-list">
           <div
@@ -559,12 +564,14 @@ function formatSize(bytes: number) {
             <span class="browse-name">{{ d.name }}</span>
             <span v-if="d.video_count" class="browse-vc">{{ d.video_count }} 个视频</span>
           </div>
-          <div v-if="(browse?.dirs.length ?? 0) === 0" class="browse-empty">该目录下没有子文件夹</div>
+          <div v-if="(browse?.dirs.length ?? 0) === 0" class="browse-empty">
+            {{ browse?.is_root_list ? '未配置可浏览的视频根目录' : '该目录下没有子文件夹' }}
+          </div>
         </div>
       </div>
       <template #footer>
         <span class="browse-current">
-          当前目录：{{ browse?.path }}（{{ browse?.video_count ?? 0 }} 个视频）
+          {{ browse?.is_root_list ? '请进入某个根目录后选择' : `当前目录：${browse?.path}（${browse?.video_count ?? 0} 个视频）` }}
         </span>
         <el-button @click="browserVisible = false">取消</el-button>
         <el-button type="primary" :disabled="!(browse?.video_count)" @click="pickCurrent">选择此目录</el-button>
