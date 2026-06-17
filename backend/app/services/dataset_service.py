@@ -17,7 +17,7 @@ from app.schemas.dataset import (
     TableField,
     TableSchema,
 )
-from app.services.mock_models import turbidity_model
+from app.ml import active_model
 
 _F = TableField
 
@@ -26,6 +26,7 @@ PROCESSED_SENSOR_PATH = Path("storage/processed/merged_sensor.csv")
 # 进程内缓存，避免每次请求重读 CSV
 _real_records_cache: list[SensorRecord] | None = None
 _real_records_mtime: float | None = None
+_real_prediction_source: str | None = None  # 回填预测列所用的激活模型名（无则 None）
 
 
 def get_dataset_schema() -> DatasetSchemaResponse:
@@ -227,7 +228,7 @@ def get_dataset_schema() -> DatasetSchemaResponse:
 
 def _load_real_records() -> list[SensorRecord] | None:
     """读取流水线输出的真实合并数据（带 mtime 缓存），并用当前模型回填预测列。"""
-    global _real_records_cache, _real_records_mtime
+    global _real_records_cache, _real_records_mtime, _real_prediction_source
     if not PROCESSED_SENSOR_PATH.exists():
         return None
     mtime = PROCESSED_SENSOR_PATH.stat().st_mtime
@@ -235,6 +236,7 @@ def _load_real_records() -> list[SensorRecord] | None:
         return _real_records_cache
 
     records: list[SensorRecord] = []
+    feature_rows: list[dict[str, float | None]] = []  # 供激活模型批量预测的特征行
     with PROCESSED_SENSOR_PATH.open() as f:
         for row in csv.DictReader(f):
             try:
@@ -242,40 +244,49 @@ def _load_real_records() -> list[SensorRecord] | None:
                     value = row.get(key, "")
                     return float(value) if value not in ("", None) else None
 
-                dosage = fval("coagulant_dosage_kg_per_kt") or 0.0
-                raw_turbidity = fval("raw_turbidity") or 0.0
-                temperature = fval("raw_temperature")
-                ph = fval("raw_ph") or 7.0
-                flow = fval("flow_rate") or 0.0
-                # 用当前浊度模型回填预测值，便于看板对比预测/实际
-                prediction = turbidity_model.predict_effluent_turbidity(
-                    raw_turbidity=raw_turbidity,
-                    raw_temperature=temperature if temperature is not None else 20.0,
-                    raw_ph=ph,
-                    flow_rate=flow,
-                    coagulant_dosage=dosage,
-                )["predicted_effluent_turbidity"]
                 records.append(
                     SensorRecord(
                         timestamp=datetime.fromisoformat(row["timestamp"]),
-                        raw_turbidity=raw_turbidity,
-                        raw_temperature=temperature,
-                        raw_ph=round(ph, 2),
-                        flow_rate=flow,
+                        raw_turbidity=fval("raw_turbidity") or 0.0,
+                        raw_temperature=fval("raw_temperature"),
+                        raw_ph=round(fval("raw_ph") or 7.0, 2),
+                        flow_rate=fval("flow_rate") or 0.0,
                         pac_pump_rate=fval("pac_pump_rate") or 0.0,
-                        coagulant_dosage_kg_per_kt=dosage,
+                        coagulant_dosage_kg_per_kt=fval("coagulant_dosage_kg_per_kt") or 0.0,
                         clarifier_turbidity=fval("clarifier_turbidity"),
                         effluent_turbidity=fval("effluent_turbidity") or 0.0,
-                        predicted_effluent_turbidity=prediction,
+                        predicted_effluent_turbidity=None,  # 下方按激活模型批量回填
                         dosing_index_kg_per_kt=fval("dosing_index_kg_per_kt"),
                         data_source="real",
                     )
                 )
+                # 保留全部数值列，供激活模型按其特征集挑选（含滚动特征）
+                feature_rows.append(
+                    {k: float(v) for k, v in row.items() if v not in ("", None) and _is_float(v)}
+                )
             except (ValueError, KeyError):
                 continue
+
+    # 用「出水浊度预测」任务当前激活的训练模型回填预测列；无激活模型则留空、看板不绘预测线
+    predictions, info = active_model.predict_turbidity_batch(feature_rows)
+    if predictions is not None and len(predictions) == len(records):
+        for rec, pred in zip(records, predictions):
+            rec.predicted_effluent_turbidity = pred
+        _real_prediction_source = info["model_name"] if info else None
+    else:
+        _real_prediction_source = None
+
     _real_records_cache = records
     _real_records_mtime = mtime
     return records
+
+
+def _is_float(value: str) -> bool:
+    try:
+        float(value)
+        return True
+    except (ValueError, TypeError):
+        return False
 
 
 def get_sensor_records(
@@ -292,7 +303,12 @@ def get_sensor_records(
             and (end_time is None or r.timestamp <= end_time)
         ]
         selected = filtered[-max(1, min(limit, 500)):]
-        return SensorRecordsResponse(total=len(selected), data_source="real", records=selected)
+        return SensorRecordsResponse(
+            total=len(selected),
+            data_source="real",
+            prediction_source=_real_prediction_source,
+            records=selected,
+        )
     return _generate_mock_records(limit=limit, start_time=start_time, end_time=end_time)
 
 
@@ -335,4 +351,9 @@ def _generate_mock_records(
                 data_source="mock",
             )
         )
-    return SensorRecordsResponse(total=len(records), data_source="mock", records=records)
+    return SensorRecordsResponse(
+        total=len(records),
+        data_source="mock",
+        prediction_source="演示数据（mock）",
+        records=records,
+    )

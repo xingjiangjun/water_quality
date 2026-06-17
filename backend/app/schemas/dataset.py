@@ -42,4 +42,6 @@ class SensorRecord(BaseModel):
 class SensorRecordsResponse(BaseModel):
     total: int
     data_source: str  # real: 来自流水线处理的真实数据 / mock: 演示数据
+    # 预测列来源：激活模型名 / None（无激活模型，看板不绘预测线）
+    prediction_source: str | None = None
     records: list[SensorRecord]

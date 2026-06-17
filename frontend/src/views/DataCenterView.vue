@@ -23,7 +23,7 @@ watch(activeTab, (tab) => {
   <div>
     <PageHeader
       title="数据中心"
-      description="数据清洗流水线、合并数据浏览与数据表定义。表格数据处理已可用，矾花图像处理为预留模块。"
+      description="数据清洗流水线、合并数据浏览与数据表定义。表格与矾花图像两条数据线均已打通（清洗对齐、特征提取、训练数据集导出）。"
     />
 
     <el-tabs v-model="activeTab" class="center-tabs">

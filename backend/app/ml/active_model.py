@@ -130,6 +130,42 @@ def predict_turbidity(feature_values: dict[str, float]) -> dict[str, Any] | None
     return _predict(feature_values, "turbidity_prediction")
 
 
+def predict_turbidity_batch(
+    rows: list[dict[str, float | None]],
+) -> tuple[list[float] | None, dict[str, Any] | None]:
+    """批量出水浊度预测：用激活的 turbidity_prediction 模型一次性预测多行。
+
+    无激活模型时返回 (None, None)，调用方据此决定不绘制预测线。"""
+    task = "turbidity_prediction"
+    experiment_id = get_active_experiment_id(task)
+    if experiment_id is None:
+        return None, None
+    experiment = registry.get_experiment(experiment_id)
+    if experiment is None:
+        return None, None
+
+    if experiment_id in _model_cache:
+        model = _model_cache[experiment_id]
+    else:
+        try:
+            model = registry.load_model(experiment_id)
+        except FileNotFoundError:
+            return None, None
+        _model_cache[experiment_id] = model
+
+    import pandas as pd
+
+    from app.ml.algorithms import get_algorithm
+
+    algo = get_algorithm(experiment["algorithm"])
+    features = experiment["features"]
+    frame = pd.DataFrame([{f: r.get(f) for f in features} for r in rows])
+    preds = algo.predict(model, frame)
+    values = [round(max(0.01, float(p)), 3) for p in preds]
+    info = {"model_name": experiment["name"], "experiment_id": experiment_id}
+    return values, info
+
+
 def predict_floc(feature_values: dict[str, float]) -> dict[str, Any] | None:
     return _predict(feature_values, "floc_assessment")
 

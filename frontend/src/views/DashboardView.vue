@@ -13,6 +13,7 @@ import type { SensorRecord } from '@/types/dataset'
 const router = useRouter()
 const records = ref<SensorRecord[]>([])
 const dataSource = ref('mock')
+const predictionSource = ref<string | null>(null)
 const loading = ref(true)
 
 onMounted(async () => {
@@ -20,10 +21,19 @@ onMounted(async () => {
     const data = await fetchMockSensorRecords(144)
     records.value = data.records
     dataSource.value = data.data_source
+    predictionSource.value = data.prediction_source ?? null
   } finally {
     loading.value = false
   }
 })
+
+// 预测线是否可绘：仅当有激活模型（或演示数据）回填了预测列
+const hasPrediction = computed(
+  () => !!predictionSource.value && records.value.some((r) => r.predicted_effluent_turbidity != null)
+)
+const predictionLabel = computed(() =>
+  predictionSource.value ? `预测出水浊度（${predictionSource.value}）` : '预测出水浊度'
+)
 
 const featureCards = [
   {
@@ -63,7 +73,13 @@ const stats = computed(() => {
       accent: '#4ade80'
     },
     { label: '异常数据点', value: abnormal, unit: '个', hint: '零值/低流量等可疑时段', accent: '#f97316' },
-    { label: '模型状态', value: 'Mock', unit: '', hint: '占位模型运行中，待真实模型替换', accent: '#a78bfa' }
+    {
+      label: '预测模型',
+      value: predictionSource.value ?? '未激活',
+      unit: '',
+      hint: predictionSource.value ? '出水浊度预测线由该模型回填' : '未激活模型，看板不绘预测线',
+      accent: '#a78bfa'
+    }
   ]
 })
 
@@ -73,7 +89,7 @@ const trendOption = computed<EChartsOption>(() => {
     backgroundColor: 'transparent',
     tooltip: { trigger: 'axis' },
     legend: {
-      data: ['原水浊度', '投药指标', '预测出水浊度', '实际出水浊度'],
+      data: ['原水浊度', '投药指标', ...(hasPrediction.value ? [predictionLabel.value] : []), '实际出水浊度'],
       textStyle: { color: '#8da6c9' },
       top: 0
     },
@@ -129,15 +145,20 @@ const trendOption = computed<EChartsOption>(() => {
         lineStyle: { width: 2, color: '#a78bfa' },
         itemStyle: { color: '#a78bfa' }
       },
-      {
-        name: '预测出水浊度',
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        data: records.value.map((r) => r.predicted_effluent_turbidity),
-        lineStyle: { width: 2, type: 'dashed', color: '#22d3ee' },
-        itemStyle: { color: '#22d3ee' }
-      },
+      // 仅在有激活模型（或演示数据）回填预测列时绘制预测线，并在图例标明来源
+      ...(hasPrediction.value
+        ? [
+            {
+              name: predictionLabel.value,
+              type: 'line' as const,
+              smooth: true,
+              showSymbol: false,
+              data: records.value.map((r) => r.predicted_effluent_turbidity),
+              lineStyle: { width: 2, type: 'dashed' as const, color: '#22d3ee' },
+              itemStyle: { color: '#22d3ee' }
+            }
+          ]
+        : []),
       {
         name: '实际出水浊度',
         type: 'line',

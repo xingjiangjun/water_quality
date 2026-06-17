@@ -38,6 +38,8 @@ export interface SensorRecordsResponse {
   total: number
   /** real: 流水线处理的真实数据 / mock: 演示数据 */
   data_source: string
+  /** 预测列来源：激活模型名 / null（无激活模型，不绘预测线） */
+  prediction_source?: string | null
   records: SensorRecord[]
 }
 

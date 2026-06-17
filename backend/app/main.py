@@ -12,7 +12,7 @@ def create_app() -> FastAPI:
         description=(
             "水处理混凝投药辅助决策原型系统。"
             "所有模型输出仅用于辅助决策，不直接控制投药设备。"
-            "当前模型均为 mock 实现，用于网站框架与 API 契约演示。"
+            "预测由各任务激活的训练模型提供；未激活模型时相关接口返回提示而非 mock 兜底。"
         ),
         version=settings.app_version,
     )
