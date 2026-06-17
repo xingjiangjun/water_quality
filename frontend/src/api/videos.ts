@@ -55,6 +55,44 @@ export async function listFrames(videoId: string): Promise<FrameInfo[]> {
   return data
 }
 
+// ===== 服务器端批量抽帧（硬盘插服务器，网页触发） =====
+
+export interface VideoSource {
+  path: string
+  exists: boolean
+  video_count: number
+}
+
+export interface BatchExtractState {
+  status: 'idle' | 'running' | 'done' | 'error'
+  started_at: string | null
+  finished_at: string | null
+  progress: { current: number; total: number; message: string } | null
+  summary: { total: number; extracted: number; skipped: number; frames: number } | null
+  error: string | null
+}
+
+export async function listVideoSources(): Promise<VideoSource[]> {
+  const { data } = await http.get<VideoSource[]>('/videos/sources')
+  return data
+}
+
+export async function startBatchExtract(params: {
+  source: string
+  interval_seconds: number
+  time_offset: number
+  camera_id?: string | null
+  screen: boolean
+}): Promise<BatchExtractState> {
+  const { data } = await http.post<BatchExtractState>('/videos/batch-extract', params)
+  return data
+}
+
+export async function fetchBatchExtractStatus(): Promise<BatchExtractState> {
+  const { data } = await http.get<BatchExtractState>('/videos/batch-extract/status')
+  return data
+}
+
 /** 帧图片预览地址 */
 export function frameUrl(videoId: string, fileName: string): string {
   const base = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ''

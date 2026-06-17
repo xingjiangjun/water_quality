@@ -100,6 +100,17 @@ cd backend
 - `--screen` 抽帧后顺带质量筛查；`--force` 重抽已处理视频
 - 已抽过的视频默认跳过，可重复运行；处理后无需上传、无需逐个删除
 
+### 服务器批量抽帧（硬盘插服务器）
+
+部署后硬盘插到服务器，把挂载点加入后端环境变量 `VIDEO_SOURCE_DIRS`（逗号分隔），
+即可在「数据中心 → 图像数据处理 → 服务器批量抽帧」选目录、一键后台批量抽帧入库，
+无需上传视频。已抽过的视频自动跳过，可随时停、续传。
+
+```bash
+# 部署时（示例）
+export VIDEO_SOURCE_DIRS=storage/floc_videos,/mnt/floc_drive
+```
+
 ### 视频在另一台机器（如 Windows）
 
 视频挂在自己电脑的硬盘、后端在另一台服务器时，用 `scripts/extract_and_upload.py`

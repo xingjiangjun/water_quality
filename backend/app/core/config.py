@@ -17,10 +17,16 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     floc_lag_minutes: int = constants.FLOC_LAG_MINUTES
     effluent_lag_minutes: int = constants.EFFLUENT_LAG_MINUTES
+    # 服务器端批量抽帧的白名单视频源目录（逗号分隔，部署时加硬盘挂载点）
+    video_source_dirs: str = "storage/floc_videos"
 
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def video_source_dir_list(self) -> list[str]:
+        return [d.strip() for d in self.video_source_dirs.split(",") if d.strip()]
 
     @property
     def upload_path(self) -> Path:

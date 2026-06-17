@@ -20,17 +20,20 @@ import {
   deleteVideo,
   deleteVideoFileOnly,
   extractFrames,
+  fetchBatchExtractStatus,
   fetchImagePipelineLastRun,
   fetchImagePipelineStatus,
   frameUrl,
   imageDatasetUrl,
   listFrames,
+  listVideoSources,
   listVideos,
   runImagePipeline,
   screenFrames,
+  startBatchExtract,
   uploadVideo
 } from '@/api/videos'
-import type { ImagePipelineReport } from '@/api/videos'
+import type { ImagePipelineReport, VideoSource } from '@/api/videos'
 import type { FrameInfo, VideoInfo } from '@/types/video'
 
 const stages = [
@@ -121,18 +124,84 @@ async function runFeaturePipeline() {
   }
 }
 
+// 服务器端批量抽帧
+const sources = ref<VideoSource[]>([])
+const batchForm = reactive({ source: '', interval_seconds: 300, time_offset: -59, camera_id: 'CAM-01', screen: true })
+const batchRunning = ref(false)
+const batchProgress = ref<{ current: number; total: number; message: string } | null>(null)
+const batchSummary = ref<{ total: number; extracted: number; skipped: number; frames: number } | null>(null)
+let batchPoll: number | null = null
+
+function stopBatchPoll() {
+  if (batchPoll !== null) {
+    window.clearInterval(batchPoll)
+    batchPoll = null
+  }
+}
+
+async function pollBatchStatus() {
+  const s = await fetchBatchExtractStatus()
+  if (s.status === 'running') {
+    batchRunning.value = true
+    batchProgress.value = s.progress
+  } else {
+    batchRunning.value = false
+    batchProgress.value = null
+    stopBatchPoll()
+    if (s.status === 'done' && s.summary) {
+      batchSummary.value = s.summary
+      ElMessage.success(`批量抽帧完成：抽 ${s.summary.extracted} 个、跳过 ${s.summary.skipped} 个，共 ${s.summary.frames} 帧`)
+      await refresh()
+    } else if (s.status === 'error') {
+      ElMessage.error(`批量抽帧失败：${s.error}`)
+    }
+  }
+}
+
+async function runBatchExtract() {
+  if (!batchForm.source) {
+    ElMessage.warning('请选择视频源目录')
+    return
+  }
+  try {
+    const s = await startBatchExtract({ ...batchForm })
+    batchRunning.value = true
+    batchProgress.value = s.progress
+    ElMessage.success('批量抽帧已在后台启动，可自由切换页面')
+    stopBatchPoll()
+    batchPoll = window.setInterval(() => pollBatchStatus().catch(() => {}), 2000)
+  } catch {
+    // 错误已由 http 拦截器统一提示
+  }
+}
+
 onMounted(async () => {
   await refresh()
-  const [lastRun, status] = await Promise.all([fetchImagePipelineLastRun(), fetchImagePipelineStatus()])
+  const [lastRun, status, srcs, batchStatus] = await Promise.all([
+    fetchImagePipelineLastRun(),
+    fetchImagePipelineStatus(),
+    listVideoSources(),
+    fetchBatchExtractStatus()
+  ])
   imageReport.value = lastRun
+  sources.value = srcs
+  if (srcs.length) batchForm.source = srcs[0].path
   if (status.status === 'running') {
     imageRunning.value = true
     imageProgress.value = status.progress
     imagePoll = window.setInterval(() => pollImageStatus().catch(() => {}), 2000)
   }
+  if (batchStatus.status === 'running') {
+    batchRunning.value = true
+    batchProgress.value = batchStatus.progress
+    batchPoll = window.setInterval(() => pollBatchStatus().catch(() => {}), 2000)
+  }
 })
 
-onBeforeUnmount(stopImagePoll)
+onBeforeUnmount(() => {
+  stopImagePoll()
+  stopBatchPoll()
+})
 
 async function refresh() {
   loading.value = true
@@ -389,6 +458,65 @@ function formatSize(bytes: number) {
           标签出水浊度均值 {{ imageReport.stats.turbidity_mean ?? '—' }} NTU
         </div>
       </template>
+    </div>
+
+    <!-- 服务器端批量抽帧（硬盘插服务器，网页一键批量） -->
+    <div class="glass-card is-static section-card">
+      <h3 class="card-title">服务器批量抽帧</h3>
+      <el-alert
+        type="success"
+        :closable="false"
+        show-icon
+        title="硬盘插到服务器后，把挂载点加入后端 VIDEO_SOURCE_DIRS，这里选目录即可批量抽帧入库，无需上传视频。文件名形如 video_20250908_222010 时自动解析起始时间；已抽过的视频自动跳过。"
+        class="hint-alert"
+      />
+      <el-form inline class="batch-form">
+        <el-form-item label="视频源目录">
+          <el-select v-model="batchForm.source" style="width: 280px" placeholder="选择服务器目录">
+            <el-option
+              v-for="s in sources"
+              :key="s.path"
+              :label="`${s.path}（${s.exists ? s.video_count + ' 个视频' : '未挂载'}）`"
+              :value="s.path"
+              :disabled="!s.exists"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="间隔">
+          <el-input-number v-model="batchForm.interval_seconds" :min="1" :max="3600" size="small">
+            <template #suffix>秒</template>
+          </el-input-number>
+        </el-form-item>
+        <el-form-item label="时间偏移">
+          <el-input-number v-model="batchForm.time_offset" :step="1" size="small">
+            <template #suffix>秒</template>
+          </el-input-number>
+        </el-form-item>
+        <el-form-item label="相机号">
+          <el-input v-model="batchForm.camera_id" size="small" style="width: 100px" />
+        </el-form-item>
+        <el-form-item label="顺带筛查">
+          <el-switch v-model="batchForm.screen" size="small" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :icon="Scissor" :loading="batchRunning" @click="runBatchExtract">
+            {{ batchRunning ? '抽帧中…' : '开始批量抽帧' }}
+          </el-button>
+        </el-form-item>
+      </el-form>
+      <div v-if="batchRunning && batchProgress" class="feat-progress">
+        <el-icon class="is-loading"><Loading /></el-icon>
+        {{ batchProgress.message }}（{{ batchProgress.current }}/{{ batchProgress.total }}）
+        <el-progress
+          v-if="batchProgress.total"
+          :percentage="Math.round((batchProgress.current / batchProgress.total) * 100)"
+          :stroke-width="6"
+          class="feat-progress-bar"
+        />
+      </div>
+      <div v-if="batchSummary && !batchRunning" class="batch-summary">
+        上次：抽 {{ batchSummary.extracted }} 个视频、跳过 {{ batchSummary.skipped }} 个，共 {{ batchSummary.frames }} 帧
+      </div>
     </div>
 
     <div class="glass-card is-static section-card" v-loading="loading">
@@ -681,6 +809,18 @@ function formatSize(bytes: number) {
 
 .hint-alert {
   margin-bottom: 14px;
+}
+
+.batch-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.batch-summary {
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+  margin-top: 8px;
 }
 
 .feat-head {

@@ -21,6 +21,38 @@ def list_videos() -> list[dict]:
     return video_service.list_videos()
 
 
+class BatchExtractRequest(BaseModel):
+    source: str = Field(..., description="视频源目录（须在白名单内）")
+    interval_seconds: float = Field(300.0, gt=0, le=3600)
+    time_offset: float = Field(0.0, description="起始时间偏移秒（修正 OSD 时钟差）")
+    camera_id: str | None = None
+    screen: bool = Field(False, description="抽帧后顺带质量筛查")
+
+
+@router.get("/sources")
+def list_video_sources() -> list[dict]:
+    """白名单视频源目录及视频数量（服务器端批量抽帧用）。"""
+    return video_service.list_video_sources()
+
+
+@router.post("/batch-extract")
+def batch_extract(request: BatchExtractRequest) -> dict:
+    """启动后台批量抽帧：扫描服务器源目录所有视频抽帧入库（已抽过的跳过）。"""
+    try:
+        return video_service.start_batch_extract(
+            source=request.source, interval_seconds=request.interval_seconds,
+            time_offset=request.time_offset, camera_id=request.camera_id, screen=request.screen,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/batch-extract/status")
+def batch_extract_status() -> dict:
+    """批量抽帧任务状态。"""
+    return video_service.get_batch_state()
+
+
 @router.post("")
 async def upload_video(file: UploadFile = File(...)) -> dict:
     """上传矾花视频（mp4/avi/mov/mkv），流式落盘。"""

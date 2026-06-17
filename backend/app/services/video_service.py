@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -456,6 +457,110 @@ def list_frames(video_id: str) -> list[dict[str, Any]]:
         return json.loads(frames_path.read_text())
     except (json.JSONDecodeError, OSError):
         return []
+
+
+# ---------- 服务器端批量抽帧（硬盘插服务器，网页触发） ----------
+
+def list_video_sources() -> list[dict[str, Any]]:
+    """列出白名单视频源目录及各自的视频数量。"""
+    from app.core.config import get_settings
+
+    result: list[dict[str, Any]] = []
+    for d in get_settings().video_source_dir_list:
+        path = Path(d)
+        videos = (
+            sorted(p for p in path.iterdir() if p.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS)
+            if path.is_dir() else []
+        )
+        result.append({
+            "path": str(path),
+            "exists": path.is_dir(),
+            "video_count": len(videos),
+        })
+    return result
+
+
+_batch_lock = threading.Lock()
+_batch_state: dict[str, Any] = {
+    "status": "idle", "started_at": None, "finished_at": None,
+    "progress": None, "summary": None, "error": None,
+}
+
+
+def get_batch_state() -> dict[str, Any]:
+    with _batch_lock:
+        return dict(_batch_state)
+
+
+def start_batch_extract(
+    source: str, interval_seconds: float, time_offset: float, camera_id: str | None, screen: bool
+) -> dict[str, Any]:
+    """启动后台批量抽帧任务：扫描白名单源目录所有视频，逐个抽帧入库（已抽过的跳过）。"""
+    from datetime import timedelta
+
+    from app.core.config import get_settings
+
+    if source not in get_settings().video_source_dir_list:
+        raise ValueError("非法的视频源目录（不在白名单内）")
+    src = Path(source)
+    if not src.is_dir():
+        raise ValueError(f"目录不存在或未挂载：{source}")
+    if interval_seconds <= 0:
+        raise ValueError("抽帧间隔必须大于 0 秒")
+
+    with _batch_lock:
+        if _batch_state["status"] == "running":
+            return dict(_batch_state)
+        _batch_state.update(status="running", started_at=datetime.now().isoformat(timespec="seconds"),
+                            finished_at=None, progress={"current": 0, "total": 0, "message": "扫描中"},
+                            summary=None, error=None)
+
+    def _run() -> None:
+        try:
+            videos = sorted(p for p in src.iterdir() if p.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS)
+            existing = {}
+            for e in list_videos():
+                try:
+                    existing[str(Path(e["path"]).resolve())] = e
+                except OSError:
+                    continue
+            total, extracted, skipped, total_frames = len(videos), 0, 0, 0
+            for i, vp in enumerate(videos):
+                with _batch_lock:
+                    _batch_state["progress"] = {"current": i, "total": total, "message": f"处理 {vp.name}"}
+                abspath = str(vp.resolve())
+                entry = existing.get(abspath)
+                if entry and entry.get("frame_count", 0) > 0:
+                    skipped += 1
+                    continue
+                guessed = guess_start_time(vp.name)
+                if not guessed:
+                    skipped += 1
+                    continue
+                start_time = datetime.fromisoformat(guessed) + timedelta(seconds=time_offset)
+                try:
+                    if entry is None:
+                        entry = _register(vp.resolve(), vp.name, source="server")
+                    res = extract_frames(entry["video_id"], start_time, interval_seconds, camera_id)
+                    if screen:
+                        screen_frames(entry["video_id"])
+                    extracted += 1
+                    total_frames += res["frame_count"]
+                except Exception:  # noqa: BLE001 单个视频失败不中断整批
+                    continue
+            with _batch_lock:
+                _batch_state.update(
+                    status="done", finished_at=datetime.now().isoformat(timespec="seconds"),
+                    progress=None,
+                    summary={"total": total, "extracted": extracted, "skipped": skipped, "frames": total_frames},
+                )
+        except Exception as exc:  # noqa: BLE001
+            with _batch_lock:
+                _batch_state.update(status="error", finished_at=datetime.now().isoformat(timespec="seconds"),
+                                    error=str(exc))
+
+    threading.Thread(target=_run, daemon=True).start()
+    return get_batch_state()
 
 
 def frame_file_path(video_id: str, file_name: str) -> Path:
