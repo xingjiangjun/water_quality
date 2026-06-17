@@ -63,6 +63,11 @@ export interface VideoSource {
   video_count: number
 }
 
+export async function fetchSourceInfo(path: string): Promise<VideoSource> {
+  const { data } = await http.get<VideoSource>('/videos/source-info', { params: { path } })
+  return data
+}
+
 export interface BatchExtractState {
   status: 'idle' | 'running' | 'done' | 'error'
   started_at: string | null
@@ -70,11 +75,6 @@ export interface BatchExtractState {
   progress: { current: number; total: number; message: string } | null
   summary: { total: number; extracted: number; skipped: number; frames: number } | null
   error: string | null
-}
-
-export async function listVideoSources(): Promise<VideoSource[]> {
-  const { data } = await http.get<VideoSource[]>('/videos/sources')
-  return data
 }
 
 export async function startBatchExtract(params: {
