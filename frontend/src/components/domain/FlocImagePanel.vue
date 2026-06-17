@@ -7,8 +7,10 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Close,
   Download,
+  FolderOpened,
   Loading,
   MagicStick,
   Picture,
@@ -20,20 +22,20 @@ import {
   deleteVideo,
   deleteVideoFileOnly,
   extractFrames,
+  browseDir,
   fetchBatchExtractStatus,
   fetchImagePipelineLastRun,
   fetchImagePipelineStatus,
   frameUrl,
   imageDatasetUrl,
   listFrames,
-  listVideoSources,
   listVideos,
   runImagePipeline,
   screenFrames,
   startBatchExtract,
   uploadVideo
 } from '@/api/videos'
-import type { ImagePipelineReport, VideoSource } from '@/api/videos'
+import type { BrowseResult, ImagePipelineReport } from '@/api/videos'
 import type { FrameInfo, VideoInfo } from '@/types/video'
 
 const stages = [
@@ -125,12 +127,37 @@ async function runFeaturePipeline() {
 }
 
 // 服务器端批量抽帧
-const sources = ref<VideoSource[]>([])
 const batchForm = reactive({ source: '', interval_seconds: 300, time_offset: -59, camera_id: 'CAM-01', screen: true })
 const batchRunning = ref(false)
 const batchProgress = ref<{ current: number; total: number; message: string } | null>(null)
 const batchSummary = ref<{ total: number; extracted: number; skipped: number; frames: number } | null>(null)
 let batchPoll: number | null = null
+
+// 文件夹浏览器
+const browserVisible = ref(false)
+const browse = ref<BrowseResult | null>(null)
+const browseLoading = ref(false)
+
+async function navigate(path: string | null) {
+  browseLoading.value = true
+  try {
+    browse.value = await browseDir(path ?? '')
+  } finally {
+    browseLoading.value = false
+  }
+}
+
+async function openBrowser() {
+  browserVisible.value = true
+  await navigate(batchForm.source || '')
+}
+
+function pickCurrent() {
+  if (browse.value) {
+    batchForm.source = browse.value.path
+    browserVisible.value = false
+  }
+}
 
 function stopBatchPoll() {
   if (batchPoll !== null) {
@@ -177,15 +204,12 @@ async function runBatchExtract() {
 
 onMounted(async () => {
   await refresh()
-  const [lastRun, status, srcs, batchStatus] = await Promise.all([
+  const [lastRun, status, batchStatus] = await Promise.all([
     fetchImagePipelineLastRun(),
     fetchImagePipelineStatus(),
-    listVideoSources(),
     fetchBatchExtractStatus()
   ])
   imageReport.value = lastRun
-  sources.value = srcs
-  if (srcs.length) batchForm.source = srcs[0].path
   if (status.status === 'running') {
     imageRunning.value = true
     imageProgress.value = status.progress
@@ -472,15 +496,11 @@ function formatSize(bytes: number) {
       />
       <el-form inline class="batch-form">
         <el-form-item label="视频源目录">
-          <el-select v-model="batchForm.source" style="width: 280px" placeholder="选择服务器目录">
-            <el-option
-              v-for="s in sources"
-              :key="s.path"
-              :label="`${s.path}（${s.exists ? s.video_count + ' 个视频' : '未挂载'}）`"
-              :value="s.path"
-              :disabled="!s.exists"
-            />
-          </el-select>
+          <el-input v-model="batchForm.source" readonly style="width: 280px" placeholder="点「浏览」选择服务器目录">
+            <template #append>
+              <el-button :icon="FolderOpened" @click="openBrowser">浏览</el-button>
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="间隔">
           <el-input-number v-model="batchForm.interval_seconds" :min="1" :max="3600" size="small">
@@ -518,6 +538,38 @@ function formatSize(bytes: number) {
         上次：抽 {{ batchSummary.extracted }} 个视频、跳过 {{ batchSummary.skipped }} 个，共 {{ batchSummary.frames }} 帧
       </div>
     </div>
+
+    <!-- 服务器文件夹浏览器 -->
+    <el-dialog v-model="browserVisible" title="选择视频目录" width="600px" top="6vh">
+      <div v-loading="browseLoading">
+        <div class="browse-bar">
+          <el-button size="small" :icon="ArrowUp" :disabled="!browse?.parent" @click="navigate(browse?.parent ?? null)">
+            上一级
+          </el-button>
+          <span class="browse-path">{{ browse?.path }}</span>
+        </div>
+        <div class="browse-list">
+          <div
+            v-for="d in browse?.dirs ?? []"
+            :key="d.path"
+            class="browse-item"
+            @click="navigate(d.path)"
+          >
+            <el-icon class="browse-folder"><FolderOpened /></el-icon>
+            <span class="browse-name">{{ d.name }}</span>
+            <span v-if="d.video_count" class="browse-vc">{{ d.video_count }} 个视频</span>
+          </div>
+          <div v-if="(browse?.dirs.length ?? 0) === 0" class="browse-empty">该目录下没有子文件夹</div>
+        </div>
+      </div>
+      <template #footer>
+        <span class="browse-current">
+          当前目录：{{ browse?.path }}（{{ browse?.video_count ?? 0 }} 个视频）
+        </span>
+        <el-button @click="browserVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!(browse?.video_count)" @click="pickCurrent">选择此目录</el-button>
+      </template>
+    </el-dialog>
 
     <div class="glass-card is-static section-card" v-loading="loading">
       <h3 class="card-title">矾花视频管理</h3>
@@ -821,6 +873,66 @@ function formatSize(bytes: number) {
   font-size: 12px;
   color: var(--wq-text-secondary);
   margin-top: 8px;
+}
+
+.browse-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.browse-path {
+  font-family: monospace;
+  font-size: 12px;
+  color: var(--wq-cyan);
+  word-break: break-all;
+}
+
+.browse-list {
+  max-height: 50vh;
+  overflow-y: auto;
+  border: 1px solid var(--wq-border);
+  border-radius: 8px;
+}
+
+.browse-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--wq-border);
+}
+
+.browse-item:hover {
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.browse-folder {
+  color: #facc15;
+}
+
+.browse-name {
+  flex: 1;
+}
+
+.browse-vc {
+  font-size: 12px;
+  color: #4ade80;
+}
+
+.browse-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+}
+
+.browse-current {
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+  margin-right: auto;
 }
 
 .feat-head {

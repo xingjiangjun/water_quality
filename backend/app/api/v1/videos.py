@@ -29,10 +29,10 @@ class BatchExtractRequest(BaseModel):
     screen: bool = Field(False, description="抽帧后顺带质量筛查")
 
 
-@router.get("/sources")
-def list_video_sources() -> list[dict]:
-    """配置的视频源目录及视频数量（供下拉选择，服务器批量抽帧用）。"""
-    return video_service.list_video_sources()
+@router.get("/browse")
+def browse_dir(path: str = "") -> dict:
+    """浏览服务器目录（文件夹浏览器）：返回子文件夹+视频数与上一级。path 为空从用户主目录开始。"""
+    return video_service.browse_dir(path or None)
 
 
 @router.post("/batch-extract")

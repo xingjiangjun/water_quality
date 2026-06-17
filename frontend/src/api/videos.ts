@@ -57,14 +57,15 @@ export async function listFrames(videoId: string): Promise<FrameInfo[]> {
 
 // ===== 服务器端批量抽帧（硬盘插服务器，网页触发） =====
 
-export interface VideoSource {
+export interface BrowseResult {
   path: string
-  exists: boolean
+  parent: string | null
+  dirs: { name: string; path: string; video_count: number }[]
   video_count: number
 }
 
-export async function listVideoSources(): Promise<VideoSource[]> {
-  const { data } = await http.get<VideoSource[]>('/videos/sources')
+export async function browseDir(path = ''): Promise<BrowseResult> {
+  const { data } = await http.get<BrowseResult>('/videos/browse', { params: { path } })
   return data
 }
 

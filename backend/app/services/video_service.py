@@ -461,19 +461,28 @@ def list_frames(video_id: str) -> list[dict[str, Any]]:
 
 # ---------- 服务器端批量抽帧（硬盘插服务器，网页触发） ----------
 
-def list_video_sources() -> list[dict[str, Any]]:
-    """列出配置的视频源目录及各自的视频数量，供前端下拉选择。"""
-    from app.core.config import get_settings
+def _count_videos(path: Path) -> int:
+    try:
+        return sum(1 for x in path.iterdir() if x.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS)
+    except (PermissionError, OSError):
+        return 0
 
-    result: list[dict[str, Any]] = []
-    for d in get_settings().video_source_dir_list:
-        path = Path(d).expanduser()
-        videos = (
-            sorted(x for x in path.iterdir() if x.suffix.lower() in ALLOWED_VIDEO_EXTENSIONS)
-            if path.is_dir() else []
-        )
-        result.append({"path": str(path), "exists": path.is_dir(), "video_count": len(videos)})
-    return result
+
+def browse_dir(path: str | None) -> dict[str, Any]:
+    """浏览服务器目录：返回当前目录下的子文件夹（各含视频数）与上一级，供前端文件夹浏览器。"""
+    p = Path(path).expanduser() if path else Path.home()
+    if not p.is_dir():
+        p = Path.home()
+    p = p.resolve()
+    dirs: list[dict[str, Any]] = []
+    try:
+        for child in sorted(p.iterdir(), key=lambda c: c.name.lower()):
+            if child.is_dir() and not child.name.startswith("."):
+                dirs.append({"name": child.name, "path": str(child), "video_count": _count_videos(child)})
+    except (PermissionError, OSError):
+        pass
+    parent = str(p.parent) if p != p.parent else None
+    return {"path": str(p), "parent": parent, "dirs": dirs, "video_count": _count_videos(p)}
 
 
 _batch_lock = threading.Lock()
