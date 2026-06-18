@@ -34,6 +34,14 @@ export interface PipelineCleaningStats {
   total_removed: number
 }
 
+/** 标签侧 effluent_turbidity 单独清洗统计（t+48 标签） */
+export interface PipelineLabelCleaningStats {
+  invalid_removed: number
+  range_removed: number
+  stuck_removed: number
+  total_removed: number
+}
+
 export interface PipelineReport {
   run_time: string
   params: { lag_minutes: number; concentration: number; year: number; range_rules?: RangeRule[] }
@@ -44,6 +52,7 @@ export interface PipelineReport {
     merged_end: string
     train_rows: number
     cleaning: PipelineCleaningStats
+    label_cleaning?: PipelineLabelCleaningStats
     dosage_mean: number
     dosage_p10: number
     dosage_p90: number

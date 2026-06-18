@@ -183,9 +183,13 @@ const statCards = computed(() => {
   const s = report.value?.stats
   if (!s) return []
   const rangeTotal = Object.values(s.cleaning.range_removed ?? {}).reduce((a, b) => a + b, 0)
+  const lc = s.label_cleaning
+  const trainHint = lc
+    ? `t + ${report.value?.params.lag_minutes} min 对齐；标签侧清洗剔除 ${lc.total_removed}（无效 ${lc.invalid_removed} / 区间外 ${lc.range_removed} / 卡值 ${lc.stuck_removed}）`
+    : `t + ${report.value?.params.lag_minutes} min 滞后对齐后`
   return [
     { label: '合并数据行数', value: s.merged_rows.toLocaleString(), unit: '行', hint: `${dayjs(s.merged_start).format('M.D HH:mm')} ~ ${dayjs(s.merged_end).format('M.D HH:mm')}`, accent: '#22d3ee' },
-    { label: '训练样本数', value: s.train_rows.toLocaleString(), unit: '行', hint: `t + ${report.value?.params.lag_minutes} min 滞后对齐后`, accent: '#4ade80' },
+    { label: '训练样本数', value: s.train_rows.toLocaleString(), unit: '行', hint: trainHint, accent: '#4ade80' },
     { label: '清洗剔除', value: s.cleaning.total_removed, unit: '行', hint: `零值 ${s.cleaning.zero_removed} / 区间外 ${rangeTotal} / 卡值 ${s.cleaning.stuck_removed}`, accent: '#f97316' },
     { label: '折算投药指标', value: `${s.dosage_p10}~${s.dosage_p90}`, unit: 'kg/kt', hint: `均值 ${s.dosage_mean}（P10 ~ P90）`, accent: '#a78bfa' }
   ]

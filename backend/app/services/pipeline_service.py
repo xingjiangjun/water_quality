@@ -330,6 +330,56 @@ def apply_cleaning(
     return cleaned, stats
 
 
+def clean_label_effluent(
+    wq: pd.DataFrame,
+    range_rules: list[dict[str, Any]] | None = None,
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """标签侧单独清洗 t+48 时刻的 effluent_turbidity 标签。
+
+    目标时刻的原水浊度、流量、投药量并非训练输入，因此不能把整套
+    apply_cleaning（针对特征行）套到目标时刻；这里只对标签值本身做
+    有效值 + 区间 + 卡值清洗，避免异常出水浊度作为标签污染训练集。
+    """
+    label = (
+        wq[["timestamp", "effluent_turbidity"]]
+        .copy()
+        .sort_values("timestamp")
+        .reset_index(drop=True)
+    )
+    total_before = len(label)
+    eff = label["effluent_turbidity"]
+
+    # 1) 有效值：缺失或非正值剔除
+    invalid_mask = eff.isna() | (eff <= 0)
+
+    # 2) 区间：沿用 effluent_turbidity 的区间规则（默认 0.01 ~ 3.0 NTU）
+    rules = range_rules if range_rules is not None else DEFAULT_RANGE_RULES
+    eff_rule = next(
+        (r for r in rules if r.get("field") == "effluent_turbidity" and r.get("enabled", True)),
+        None,
+    )
+    range_mask = pd.Series(False, index=label.index)
+    if eff_rule is not None:
+        if eff_rule.get("min") is not None:
+            range_mask |= eff < eff_rule["min"]
+        if eff_rule.get("max") is not None:
+            range_mask |= eff > eff_rule["max"]
+
+    # 3) 卡值：滑窗内出水浊度完全不变（仪表卡死/管路堵塞）
+    rolling = eff.rolling(STUCK_WINDOW_MINUTES, min_periods=STUCK_WINDOW_MINUTES)
+    stuck_mask = (rolling.max() - rolling.min()) == 0
+
+    removed_mask = invalid_mask | range_mask | stuck_mask
+    stats = {
+        "invalid_removed": int(invalid_mask.sum()),
+        "range_removed": int((range_mask & ~invalid_mask).sum()),
+        "stuck_removed": int((stuck_mask & ~(invalid_mask | range_mask)).sum()),
+    }
+    cleaned_label = label[~removed_mask].reset_index(drop=True)
+    stats["total_removed"] = total_before - len(cleaned_label)
+    return cleaned_label, stats
+
+
 # ---------- 流水线主流程 ----------
 
 def run_pipeline(
@@ -440,9 +490,16 @@ def run_pipeline(
         f"启用 {len(enabled_rules)} 条区间规则，剩余 {len(cleaned)} 行",
     )
 
-    label = wq[["timestamp", "effluent_turbidity"]].copy()
+    # 标签侧单独清洗 effluent_turbidity（有效值/区间/卡值），再做 t+48 对齐
+    label, label_stats = clean_label_effluent(wq, range_rules)
     label["sample_time"] = label["timestamp"] - pd.Timedelta(minutes=lag_minutes)
     label = label.rename(columns={"timestamp": "target_time", "effluent_turbidity": "target_effluent_turbidity"})
+    step(
+        "标签清洗",
+        f"标签侧剔除 {label_stats['total_removed']} 行：无效值 {label_stats['invalid_removed']}、"
+        f"区间外 {label_stats['range_removed']}、卡值 {label_stats['stuck_removed']}；"
+        f"剩余有效标签 {len(label)} 个",
+    )
     train = cleaned.rename(columns={"timestamp": "sample_time"}).merge(label, on="sample_time", how="inner")
     train = train[
         [
@@ -459,7 +516,6 @@ def run_pipeline(
             "target_effluent_turbidity",
         ]
     ].dropna(subset=["target_effluent_turbidity"])
-    train = train[train["target_effluent_turbidity"] > 0]
     step("滞后对齐", f"t + {lag_minutes} min 标签对齐，训练样本 {len(train)} 行")
 
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
@@ -484,6 +540,7 @@ def run_pipeline(
             "merged_end": str(merged["timestamp"].max()),
             "train_rows": int(len(train)),
             "cleaning": cleaning_stats,
+            "label_cleaning": label_stats,
             **dosage_stats,
         },
         "warnings": warnings,
