@@ -2,7 +2,8 @@
 export interface VideoInfo {
   video_id: string
   name: string
-  source: 'manual' | 'upload'
+  /** manual: 手动拷入 / upload: 网页上传 / server: 服务器批量抽帧 / ingest: 远程抽帧上传 */
+  source: 'manual' | 'upload' | 'server' | 'ingest'
   size_bytes: number
   duration_seconds: number
   width: number | null
