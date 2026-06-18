@@ -47,13 +47,13 @@ services/      业务逻辑
   floc_features.py        矾花特征提取（暗场分割 + 连通域统计）
   frame_quality.py        帧质量筛查（锐度/亮度/过曝）
   image_pipeline.py       图像特征 + 滞后对齐 + 多模态拼表（后台任务）
-  image_service.py        矾花图像评估（真实特征 + 激活模型 / mock）
+  image_service.py        矾花图像评估（真实特征 + 激活模型，未激活返回 400）
   multimodal_service.py   多模态预测（水质 + 图像）
-  prediction_service.py   出水浊度预测（激活模型 / mock）
-  dosage_service.py       加药推荐（正向模型 + 剂量搜索）
+  prediction_service.py   出水浊度预测（激活模型，未激活返回 400）
+  dosage_service.py       加药推荐（以激活浊度模型为正向模型 + 剂量搜索）
   dataset_service.py      数据表定义 + 传感器记录
   model_status_service.py 模型注册表 + 任务激活
-  mock_models/            占位模型（无激活模型时回退）
+  mock_models/            规则辅助函数（风险等级/输入告警，非预测兜底）
 ml/            训练框架
   datasets.py             3 个数据集配置（时间列、特征目录、目标任务）
   algorithms/             9 个算法插件（基线/GBDT/神经/深度），统一接口
@@ -66,9 +66,9 @@ core/          config / constants / units（投药量换算）
 ## 关键设计
 
 1. **激活机制**：每个任务（turbidity_prediction / floc_assessment / multimodal）
-   各自激活一个训练模型；预测服务优先用激活模型，无则回退 mock。三任务互不影响。
+   各自激活一个训练模型；预测服务用激活模型，未激活时返回 400 提示而非 mock 兜底。三任务互不影响。
 
-2. **可替换实现**：mock 模型与真实模型同接口；激活即替换，可随时回滚。
+2. **可替换实现**：训练框架按统一接口产出模型；激活即生效，可随时切换/回滚。
    特征提取、质量筛查同理（传统 CV 现可换 CNN，接口不变）。
 
 3. **后台任务**：清洗、特征提取等长任务在后端独立线程运行，前端轮询进度，

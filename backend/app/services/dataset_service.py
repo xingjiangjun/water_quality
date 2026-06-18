@@ -26,6 +26,7 @@ PROCESSED_SENSOR_PATH = Path("storage/processed/merged_sensor.csv")
 # 进程内缓存，避免每次请求重读 CSV
 _real_records_cache: list[SensorRecord] | None = None
 _real_records_mtime: float | None = None
+_real_records_active_id: str | None = None  # 缓存时所用激活模型 id，切换模型后失效重算
 _real_prediction_source: str | None = None  # 回填预测列所用的激活模型名（无则 None）
 
 
@@ -228,11 +229,17 @@ def get_dataset_schema() -> DatasetSchemaResponse:
 
 def _load_real_records() -> list[SensorRecord] | None:
     """读取流水线输出的真实合并数据（带 mtime 缓存），并用当前模型回填预测列。"""
-    global _real_records_cache, _real_records_mtime, _real_prediction_source
+    global _real_records_cache, _real_records_mtime, _real_records_active_id, _real_prediction_source
     if not PROCESSED_SENSOR_PATH.exists():
         return None
     mtime = PROCESSED_SENSOR_PATH.stat().st_mtime
-    if _real_records_cache is not None and _real_records_mtime == mtime:
+    # 缓存键同时包含数据文件 mtime 与当前激活模型 id：切换模型后即使数据未变也重算预测列
+    active_id = active_model.get_active_experiment_id("turbidity_prediction")
+    if (
+        _real_records_cache is not None
+        and _real_records_mtime == mtime
+        and _real_records_active_id == active_id
+    ):
         return _real_records_cache
 
     records: list[SensorRecord] = []
@@ -278,6 +285,7 @@ def _load_real_records() -> list[SensorRecord] | None:
 
     _real_records_cache = records
     _real_records_mtime = mtime
+    _real_records_active_id = active_id
     return records
 
 

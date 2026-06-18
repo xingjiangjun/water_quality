@@ -98,6 +98,111 @@ def test_upload_rejects_bad_extension():
     assert response.status_code == 400
 
 
+def test_upload_filename_traversal_sanitized(test_video, tmp_path):
+    """带路径分隔符的文件名必须被净化，落盘只能在 VIDEO_DIR 内（防目录穿越）。"""
+    with test_video.open("rb") as f:
+        response = client.post(
+            "/api/v1/videos",
+            files={"file": ("../../evil_20990101_000000.mp4", f, "video/mp4")},
+        )
+    assert response.status_code == 200
+    saved = Path(response.json()["path"]).resolve()
+    # 落盘目录必须仍是隔离后的 VIDEO_DIR，文件名被剥离为末段
+    assert saved.parent == video_service.VIDEO_DIR.resolve()
+    assert saved.name == "evil_20990101_000000.mp4"
+
+
+def test_upload_aborts_when_disk_low(test_video, monkeypatch):
+    """上传前剩余磁盘低于阈值时必须拒绝，保护系统不被写满。"""
+    monkeypatch.setattr(video_service, "_free_disk_bytes", lambda: 1 * 1024**3)  # 仅剩 1GB（< 默认 3GB）
+    with test_video.open("rb") as f:
+        response = client.post("/api/v1/videos", files={"file": (test_video.name, f, "video/mp4")})
+    assert response.status_code == 400
+    assert "磁盘" in response.json()["detail"]
+
+
+def test_browse_confined_to_whitelist(tmp_path, monkeypatch):
+    """目录浏览仅限白名单根：顶层只列根，越界路径退回根列表。"""
+    root = tmp_path / "allowed_root"
+    (root / "sub").mkdir(parents=True)
+    monkeypatch.setattr(video_service, "_allowed_roots", lambda: [root.resolve()])
+
+    top = client.get("/api/v1/videos/browse", params={"path": ""}).json()
+    assert top["is_root_list"] is True
+    assert [d["path"] for d in top["dirs"]] == [str(root.resolve())]
+
+    # 白名单根内可浏览，"上一级" 回到根列表（parent=""）
+    inside = client.get("/api/v1/videos/browse", params={"path": str(root)}).json()
+    assert inside["is_root_list"] is False
+    assert inside["parent"] == ""
+    assert any(d["name"] == "sub" for d in inside["dirs"])
+
+    # 越界路径自动退回根列表，不泄露根以外目录
+    oob = client.get("/api/v1/videos/browse", params={"path": "/etc"}).json()
+    assert oob["is_root_list"] is True
+    assert oob["path"] == ""
+
+
+def test_batch_extract_rejects_outside_whitelist(tmp_path, monkeypatch):
+    """批量抽帧的源目录必须在白名单根内，否则拒绝。"""
+    root = tmp_path / "allowed_root"
+    root.mkdir()
+    monkeypatch.setattr(video_service, "_allowed_roots", lambda: [root.resolve()])
+    response = client.post(
+        "/api/v1/videos/batch-extract",
+        json={"source": "/etc", "interval_seconds": 300, "time_offset": 0, "screen": False},
+    )
+    assert response.status_code == 400
+    assert "允许的根目录" in response.json()["detail"]
+
+
+def _ingest_video_id() -> str:
+    init = client.post(
+        "/api/v1/videos/ingest/init",
+        json={"name": "video_20990101_000000.mp4", "start_time": "2099-01-01T00:00:00",
+              "interval_seconds": 600, "camera_id": "CAM-T"},
+    )
+    return init.json()["video_id"]
+
+
+def test_ingest_frame_rejects_bad_type():
+    video_id = _ingest_video_id()
+    r = client.post(
+        f"/api/v1/videos/ingest/{video_id}/frame",
+        data={"index": 0},
+        files={"file": ("frame.txt", b"not-an-image", "text/plain")},
+    )
+    assert r.status_code == 400
+
+
+def test_ingest_frame_rejects_oversized(monkeypatch):
+    import io
+
+    from app.core import constants
+
+    monkeypatch.setattr(constants, "MAX_IMAGE_SIZE_BYTES", 16)  # 16 字节上限
+    video_id = _ingest_video_id()
+    r = client.post(
+        f"/api/v1/videos/ingest/{video_id}/frame",
+        data={"index": 0},
+        files={"file": ("frame.jpg", io.BytesIO(b"x" * 1024), "image/jpeg")},
+    )
+    assert r.status_code == 400
+    assert "10 MB" in r.json()["detail"] or "MB" in r.json()["detail"]
+
+
+def test_ingest_frame_rejects_empty():
+    import io
+
+    video_id = _ingest_video_id()
+    r = client.post(
+        f"/api/v1/videos/ingest/{video_id}/frame",
+        data={"index": 0},
+        files={"file": ("frame.jpg", io.BytesIO(b""), "image/jpeg")},
+    )
+    assert r.status_code == 400
+
+
 def test_frame_path_traversal_blocked():
     response = client.get("/api/v1/videos/vid-x/frames/..%2F..%2Fsecret.jpg")
     assert response.status_code in (404, 400)

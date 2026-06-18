@@ -45,7 +45,7 @@
   "predicted_effluent_turbidity": 0.462,
   "uncertainty_range": [0.38, 0.58],
   "risk_level": "low",
-  "model_name": "tabular_turbidity_mock_v1",
+  "model_name": "<激活的出水浊度模型名>",
   "explanation_items": [
     { "feature": "coagulant_dosage", "effect": "投药量增加，预测出水浊度下降" }
   ],
@@ -93,7 +93,7 @@
     { "dosage": 42.0, "predicted_effluent_turbidity": 0.47 },
     { "dosage": 43.0, "predicted_effluent_turbidity": 0.449 }
   ],
-  "model_name": "dosage_optimizer_mock_v1",
+  "model_name": "<激活的出水浊度模型名（作正向模型）>",
   "message": "推荐结果仅用于辅助决策，需结合现场工况和运行人员经验，不直接控制投药设备。"
 }
 ```
@@ -116,8 +116,8 @@
   "predicted_effluent_turbidity": 0.43,
   "risk_level": "low",
   "features": { "floc_count": 128, "mean_area": 34.6, "texture_entropy": 0.72, "blur_score": 0.11 },
-  "model_name": "floc_image_mock_v1",
-  "message": "评估结果由 mock 模型生成，仅用于界面联调演示，不代表真实图像分析。"
+  "model_name": "<激活的图像模型名>",
+  "message": "评估结果由激活的图像模型生成，特征经真实 CV 提取，仅供辅助决策。未激活模型时返回 400。"
 }
 ```
 
@@ -145,7 +145,7 @@
 切换某任务当前使用的模型：
 
 ```json
-{ "task": "turbidity_prediction", "model_name": "tabular_turbidity_mock_v1" }
+{ "task": "turbidity_prediction", "model_name": "<激活的出水浊度模型名>" }
 ```
 
 返回更新后的完整注册表。激活选择持久化在 `backend/storage/model_selection.json`。

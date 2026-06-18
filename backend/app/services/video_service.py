@@ -17,6 +17,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from app.core.config import get_settings
+
 VIDEO_DIR = Path("storage/floc_videos")
 FRAMES_DIR = Path("storage/floc_frames")
 REGISTRY_PATH = VIDEO_DIR / "videos.json"
@@ -124,32 +126,45 @@ def _register(path: Path, name: str, source: str) -> dict[str, Any]:
 
 
 def _check_free_disk() -> None:
-    from app.core.config import get_settings
-
     min_free = int(get_settings().min_free_disk_gb * 1024**3)
-    try:
-        free = shutil.disk_usage(VIDEO_DIR.parent if VIDEO_DIR.exists() else ".").free
-    except OSError:
-        return
-    if free < min_free:
+    free = _free_disk_bytes()
+    if free is not None and free < min_free:
         raise ValueError(f"服务器剩余磁盘不足（{free / 1024**3:.1f} GB），已拒绝以保护系统")
 
 
-def save_video(filename: str, fileobj: BinaryIO) -> dict[str, Any]:
-    from app.core.config import get_settings
+def _free_disk_bytes() -> int | None:
+    try:
+        return shutil.disk_usage(VIDEO_DIR.parent if VIDEO_DIR.exists() else ".").free
+    except OSError:
+        return None
 
-    extension = Path(filename).suffix.lower()
+
+def save_video(filename: str, fileobj: BinaryIO) -> dict[str, Any]:
+    settings = get_settings()
+
+    # 文件名净化：仅取末段并去除路径分隔符，防目录穿越（如 ../../etc/x.mp4）
+    safe_name = Path(filename).name.replace("\\", "_").strip()
+    if not safe_name or safe_name in (".", ".."):
+        raise ValueError("非法的视频文件名")
+    extension = Path(safe_name).suffix.lower()
     if extension not in ALLOWED_VIDEO_EXTENSIONS:
         raise ValueError("仅支持 mp4 / avi / mov / mkv 格式的视频文件")
 
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    # 落盘目标必须仍在 VIDEO_DIR 内（净化后再校验一次，纵深防御）
+    dest = (VIDEO_DIR / safe_name).resolve()
+    if dest.parent != VIDEO_DIR.resolve():
+        raise ValueError("非法的视频文件名")
     _check_free_disk()
-    dest = VIDEO_DIR / filename
     # 同名视频拒绝覆盖：防止误传覆盖大文件原片，需先在列表中删除旧视频
     if dest.exists():
-        raise ValueError(f"同名视频已存在（{filename}），如需替换请先删除原视频再上传")
-    # 流式落盘并限制大小：超过上限即中止并删除，避免撑爆磁盘
-    max_bytes = int(get_settings().max_video_upload_gb * 1024**3)
+        raise ValueError(f"同名视频已存在（{safe_name}），如需替换请先删除原视频再上传")
+
+    # 流式落盘：同时限制大小上限并持续保留磁盘余量。
+    # 每写一块都检查剩余磁盘，一旦低于 min_free_disk_gb 立即中止，
+    # 等价于为系统预留「min_free_disk_gb」余量，避免接近上限的上传把盘写满。
+    max_bytes = int(settings.max_video_upload_gb * 1024**3)
+    min_free = int(settings.min_free_disk_gb * 1024**3)
     written = 0
     try:
         with dest.open("wb") as out:
@@ -159,13 +174,18 @@ def save_video(filename: str, fileobj: BinaryIO) -> dict[str, Any]:
                     break
                 written += len(chunk)
                 if written > max_bytes:
-                    raise ValueError(f"视频超过上限 {get_settings().max_video_upload_gb} GB，已中止上传")
+                    raise ValueError(f"视频超过上限 {settings.max_video_upload_gb} GB，已中止上传")
+                free = _free_disk_bytes()
+                if free is not None and free < min_free:
+                    raise ValueError(
+                        f"上传将使剩余磁盘低于 {settings.min_free_disk_gb} GB，已中止以保护系统"
+                    )
                 out.write(chunk)
     except Exception:
         dest.unlink(missing_ok=True)
         raise
     try:
-        return _register(dest, filename, source="upload")
+        return _register(dest, safe_name, source="upload")
     except Exception:
         dest.unlink(missing_ok=True)
         raise
@@ -497,8 +517,6 @@ def _count_videos(path: Path) -> int:
 
 
 def _allowed_roots() -> list[Path]:
-    from app.core.config import get_settings
-
     return get_settings().video_source_roots
 
 
