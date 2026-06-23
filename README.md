@@ -24,9 +24,21 @@ FLOC_TO_EFFLUENT_LAG_MINUTES = 24
 
 - **前端**：Vue 3 + TypeScript + Vite + Vue Router + Pinia + Element Plus + ECharts + Axios + Day.js
 - **后端**：Python 3.11+ + FastAPI + Pydantic v2 + Uvicorn
-- **测试**：Pytest（后端 10 个用例）
+- **测试**：Pytest（后端 41 个用例）
 
 ## 快速启动
+
+### 同时启动前后端
+
+```bash
+./start_all.sh
+```
+
+默认后端 `http://127.0.0.1:8000`，前端 `http://127.0.0.1:5173`。如需临时改端口：
+
+```bash
+BACKEND_PORT=8010 FRONTEND_PORT=5180 ./start_all.sh
+```
 
 ### 后端（端口 8000）
 
@@ -79,6 +91,9 @@ cd backend
 | --- | --- |
 | `backend/storage/processed/train_tabular_forward.csv` | **训练数据**：t 时刻特征 + t + 48 min 二期西出水浊度标签 |
 | `backend/storage/processed/merged_sensor.csv` | 分钟级合并表，后端自动读取并在看板/数据管理页展示 |
+| `backend/storage/processed/last_run.json` | 最近一次任务链、参数、输入输出和统计 |
+| `backend/storage/processed/data_quality_report.json` | 结构化数据质量报告 |
+| `backend/storage/processed/data_quality_report.md` | 人工快速查看的数据质量报告 |
 
 处理逻辑：三张分钟级表取交集时段合并 → 补日级水温与当期加药指标 →
 投药折算（kg/kt = pac2 × 60 × 浓度 ÷ 流量 × 1000，浓度默认 0.294 kg/L）→ t + 48 min 滞后对齐。

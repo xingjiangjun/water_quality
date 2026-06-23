@@ -31,6 +31,8 @@ UPLOAD_DATA_DIR = Path("storage/raw_uploads")
 PROCESSED_DIR = Path("storage/processed")
 FILE_REGISTRY_PATH = Path("storage/file_registry.json")
 LAST_RUN_PATH = Path("storage/processed/last_run.json")
+QUALITY_REPORT_JSON_PATH = Path("storage/processed/data_quality_report.json")
+QUALITY_REPORT_MD_PATH = Path("storage/processed/data_quality_report.md")
 
 CATEGORY_KEYWORDS = {
     "chemical": "投药表（pac2 泵流量、澄清池浊度）",
@@ -380,6 +382,156 @@ def clean_label_effluent(
     return cleaned_label, stats
 
 
+TRAIN_COLUMNS = [
+    "sample_time",
+    "target_time",
+    "raw_turbidity",
+    "raw_temperature",
+    "raw_ph",
+    "flow_rate",
+    "pac_pump_rate",
+    "coagulant_dosage_kg_per_kt",
+    "clarifier_turbidity",
+    "dosing_index_kg_per_kt",
+    "target_effluent_turbidity",
+]
+
+
+def align_training_samples(
+    cleaned: pd.DataFrame,
+    water_quality: pd.DataFrame,
+    lag_minutes: int,
+    range_rules: list[dict[str, Any]] | None = None,
+) -> tuple[pd.DataFrame, dict[str, int]]:
+    """用清洗后的 t 时刻特征，对齐单独清洗后的 t+lag 出水浊度标签。"""
+    label, label_stats = clean_label_effluent(water_quality, range_rules)
+    label_stats["valid_labels"] = int(len(label))
+    label["sample_time"] = label["timestamp"] - pd.Timedelta(minutes=lag_minutes)
+    label = label.rename(columns={"timestamp": "target_time", "effluent_turbidity": "target_effluent_turbidity"})
+
+    train = cleaned.rename(columns={"timestamp": "sample_time"}).merge(label, on="sample_time", how="inner")
+    train = train[TRAIN_COLUMNS].dropna(subset=["target_effluent_turbidity"])
+    return train, label_stats
+
+
+def _null_counts(df: pd.DataFrame, columns: list[str]) -> dict[str, int]:
+    return {col: int(df[col].isna().sum()) for col in columns if col in df.columns}
+
+
+def _numeric_summary(df: pd.DataFrame, columns: list[str]) -> dict[str, dict[str, float | None]]:
+    summary: dict[str, dict[str, float | None]] = {}
+    for col in columns:
+        if col not in df.columns or df.empty:
+            continue
+        series = pd.to_numeric(df[col], errors="coerce").dropna()
+        if series.empty:
+            summary[col] = {"min": None, "mean": None, "max": None}
+        else:
+            summary[col] = {
+                "min": round(float(series.min()), 4),
+                "mean": round(float(series.mean()), 4),
+                "max": round(float(series.max()), 4),
+            }
+    return summary
+
+
+def build_quality_report(
+    merged: pd.DataFrame,
+    train: pd.DataFrame,
+    files_used: list[dict[str, Any]],
+    cleaning_stats: dict[str, Any],
+    label_stats: dict[str, Any],
+    warnings: list[str],
+) -> dict[str, Any]:
+    """生成面向复核的数据质量报告，不改变训练数据本身。"""
+    feature_columns = [
+        "raw_turbidity",
+        "raw_temperature",
+        "raw_ph",
+        "flow_rate",
+        "pac_pump_rate",
+        "coagulant_dosage_kg_per_kt",
+        "clarifier_turbidity",
+        "dosing_index_kg_per_kt",
+    ]
+    train_rows = int(len(train))
+    merged_rows = int(len(merged))
+    coverage = round(train_rows / merged_rows, 4) if merged_rows else 0.0
+    return {
+        "generated_at": datetime.now().isoformat(timespec="seconds"),
+        "inputs": {
+            "files_used": files_used,
+            "file_count": len(files_used),
+        },
+        "merged": {
+            "rows": merged_rows,
+            "start": str(merged["timestamp"].min()) if merged_rows else None,
+            "end": str(merged["timestamp"].max()) if merged_rows else None,
+            "null_counts": _null_counts(merged, feature_columns + ["effluent_turbidity"]),
+        },
+        "cleaning": {
+            "feature_rows_removed": int(cleaning_stats.get("total_removed", 0)),
+            "feature_zero_removed": int(cleaning_stats.get("zero_removed", 0)),
+            "feature_range_removed": cleaning_stats.get("range_removed", {}),
+            "feature_stuck_removed": int(cleaning_stats.get("stuck_removed", 0)),
+            "label_rows_removed": int(label_stats.get("total_removed", 0)),
+            "label_invalid_removed": int(label_stats.get("invalid_removed", 0)),
+            "label_range_removed": int(label_stats.get("range_removed", 0)),
+            "label_stuck_removed": int(label_stats.get("stuck_removed", 0)),
+        },
+        "training": {
+            "rows": train_rows,
+            "coverage_vs_merged": coverage,
+            "start": str(train["sample_time"].min()) if train_rows else None,
+            "end": str(train["sample_time"].max()) if train_rows else None,
+            "target_start": str(train["target_time"].min()) if train_rows else None,
+            "target_end": str(train["target_time"].max()) if train_rows else None,
+            "null_counts": _null_counts(train, TRAIN_COLUMNS),
+            "feature_summary": _numeric_summary(train, feature_columns),
+            "target_summary": _numeric_summary(train, ["target_effluent_turbidity"]),
+        },
+        "warnings": warnings,
+    }
+
+
+def write_quality_report(report: dict[str, Any]) -> None:
+    """同时写 JSON 和 Markdown，方便程序读取与人工快速复核。"""
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    QUALITY_REPORT_JSON_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+
+    merged = report["merged"]
+    training = report["training"]
+    cleaning = report["cleaning"]
+    lines = [
+        "# 数据质量报告",
+        "",
+        f"- 生成时间：{report['generated_at']}",
+        f"- 输入文件数：{report['inputs']['file_count']}",
+        f"- 合并数据：{merged['rows']} 行，{merged['start']} ~ {merged['end']}",
+        f"- 训练样本：{training['rows']} 行，覆盖合并表比例 {training['coverage_vs_merged']}",
+        f"- 标签时间：{training['target_start']} ~ {training['target_end']}",
+        "",
+        "## 清洗统计",
+        "",
+        f"- 特征行剔除：{cleaning['feature_rows_removed']} 行",
+        f"- 标签行剔除：{cleaning['label_rows_removed']} 行",
+        f"- 标签剔除明细：无效 {cleaning['label_invalid_removed']}，"
+        f"区间外 {cleaning['label_range_removed']}，卡值 {cleaning['label_stuck_removed']}",
+        "",
+        "## 目标值概览",
+        "",
+    ]
+    target = training["target_summary"].get("target_effluent_turbidity", {})
+    lines.append(
+        f"- target_effluent_turbidity：min={target.get('min')}，"
+        f"mean={target.get('mean')}，max={target.get('max')}"
+    )
+    if report["warnings"]:
+        lines.extend(["", "## 警告", ""])
+        lines.extend(f"- {warning}" for warning in report["warnings"])
+    QUALITY_REPORT_MD_PATH.write_text("\n".join(lines) + "\n")
+
+
 # ---------- 流水线主流程 ----------
 
 def run_pipeline(
@@ -390,10 +542,23 @@ def run_pipeline(
     progress_callback: "Callable[[int, str, str], None] | None" = None,
 ) -> dict[str, Any]:
     steps: list[dict[str, str]] = []
+    task_chain: list[dict[str, Any]] = []
     warnings: list[str] = []
+    run_id = datetime.now().strftime("run-%Y%m%d-%H%M%S")
 
     def step(title: str, detail: str) -> None:
-        steps.append({"title": title, "detail": detail})
+        now = datetime.now().isoformat(timespec="seconds")
+        item = {"title": title, "detail": detail}
+        steps.append(item)
+        task_chain.append(
+            {
+                "index": len(steps),
+                "name": title,
+                "status": "done",
+                "detail": detail,
+                "finished_at": now,
+            }
+        )
         if progress_callback:
             progress_callback(len(steps), title, detail)
 
@@ -491,31 +656,13 @@ def run_pipeline(
     )
 
     # 标签侧单独清洗 effluent_turbidity（有效值/区间/卡值），再做 t+48 对齐
-    label, label_stats = clean_label_effluent(wq, range_rules)
-    label["sample_time"] = label["timestamp"] - pd.Timedelta(minutes=lag_minutes)
-    label = label.rename(columns={"timestamp": "target_time", "effluent_turbidity": "target_effluent_turbidity"})
+    train, label_stats = align_training_samples(cleaned, wq, lag_minutes, range_rules)
     step(
         "标签清洗",
         f"标签侧剔除 {label_stats['total_removed']} 行：无效值 {label_stats['invalid_removed']}、"
         f"区间外 {label_stats['range_removed']}、卡值 {label_stats['stuck_removed']}；"
-        f"剩余有效标签 {len(label)} 个",
+        f"剩余有效标签 {label_stats['valid_labels']} 个",
     )
-    train = cleaned.rename(columns={"timestamp": "sample_time"}).merge(label, on="sample_time", how="inner")
-    train = train[
-        [
-            "sample_time",
-            "target_time",
-            "raw_turbidity",
-            "raw_temperature",
-            "raw_ph",
-            "flow_rate",
-            "pac_pump_rate",
-            "coagulant_dosage_kg_per_kt",
-            "clarifier_turbidity",
-            "dosing_index_kg_per_kt",
-            "target_effluent_turbidity",
-        ]
-    ].dropna(subset=["target_effluent_turbidity"])
     step("滞后对齐", f"t + {lag_minutes} min 标签对齐，训练样本 {len(train)} 行")
 
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
@@ -525,7 +672,23 @@ def run_pipeline(
     train.to_csv(train_path, index=False)
     step("输出文件", f"{merged_path.name}（{len(merged)} 行）/ {train_path.name}（{len(train)} 行）")
 
+    quality_report = build_quality_report(
+        merged=merged,
+        train=train,
+        files_used=[
+            {"name": f["name"], "category": f["category"], "rows": f["rows"]}
+            for fs in by_category.values()
+            for f in fs
+        ],
+        cleaning_stats=cleaning_stats,
+        label_stats=label_stats,
+        warnings=warnings,
+    )
+    write_quality_report(quality_report)
+    step("质量报告", f"{QUALITY_REPORT_JSON_PATH.name} / {QUALITY_REPORT_MD_PATH.name}")
+
     report = {
+        "run_id": run_id,
         "run_time": datetime.now().isoformat(timespec="seconds"),
         "params": {
             "lag_minutes": lag_minutes,
@@ -534,6 +697,7 @@ def run_pipeline(
             "range_rules": rules_used,
         },
         "steps": steps,
+        "task_chain": task_chain,
         "stats": {
             "merged_rows": int(len(merged)),
             "merged_start": str(merged["timestamp"].min()),
@@ -543,13 +707,15 @@ def run_pipeline(
             "label_cleaning": label_stats,
             **dosage_stats,
         },
+        "quality_report": quality_report,
         "warnings": warnings,
-        "files_used": [
-            {"name": f["name"], "category": f["category"], "rows": f["rows"]}
-            for fs in by_category.values()
-            for f in fs
-        ],
-        "outputs": {"merged": str(merged_path), "train": str(train_path)},
+        "files_used": quality_report["inputs"]["files_used"],
+        "outputs": {
+            "merged": str(merged_path),
+            "train": str(train_path),
+            "quality_json": str(QUALITY_REPORT_JSON_PATH),
+            "quality_markdown": str(QUALITY_REPORT_MD_PATH),
+        },
     }
     LAST_RUN_PATH.parent.mkdir(parents=True, exist_ok=True)
     LAST_RUN_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2))

@@ -1,7 +1,7 @@
 import numpy as np
 from PIL import Image
 
-from app.services import floc_features
+from app.services import floc_features, frame_quality
 
 
 def test_extract_features_on_synthetic_floc(tmp_path):
@@ -27,6 +27,26 @@ def test_extract_features_on_blank_image(tmp_path):
     feats = floc_features.extract_features(tmp_path / "b.jpg")
     assert feats["floc_count"] == 0
     assert feats["coverage_ratio"] == 0.0
+
+
+def test_extract_features_ignores_tiny_noise(tmp_path):
+    """小于最小连通域阈值的亮点应按噪点忽略。"""
+    arr = np.zeros((80, 80), dtype=np.uint8)
+    arr[20, 20] = 255
+    arr[40, 40] = 240
+    Image.fromarray(arr).save(tmp_path / "noise.jpg")
+
+    feats = floc_features.extract_features(tmp_path / "noise.jpg")
+    assert feats["floc_count"] == 0
+
+
+def test_frame_quality_detects_overexposure(tmp_path):
+    Image.new("L", (80, 80), 255).save(tmp_path / "white.jpg")
+
+    quality = frame_quality.assess_frame(tmp_path / "white.jpg")
+
+    assert quality["quality_passed"] is False
+    assert quality["quality_label"] == "过曝"
 
 
 def test_image_pipeline_status_endpoint():
