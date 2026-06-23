@@ -44,7 +44,7 @@ function pickCurrent() {
 </script>
 
 <template>
-  <el-dialog :model-value="modelValue" title="选择视频目录" width="600px" top="6vh" @update:model-value="close">
+  <el-dialog :model-value="modelValue" title="选择视频目录" width="600px" top="6vh" append-to-body @update:model-value="close">
     <div v-loading="browseLoading">
       <div class="browse-bar">
         <el-button

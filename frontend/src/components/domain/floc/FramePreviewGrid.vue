@@ -131,7 +131,7 @@ function stepPreview(delta: number) {
       class="table-pagination"
     />
 
-    <el-dialog v-model="previewVisible" width="68%" top="4vh" :show-close="true" class="frame-dialog">
+    <el-dialog v-model="previewVisible" width="68%" top="4vh" :show-close="true" append-to-body class="frame-dialog">
       <template #header>
         <span class="dialog-title">
           {{ currentFrame ? dayjs(currentFrame.image_time).format('YYYY-MM-DD HH:mm:ss') : '' }}

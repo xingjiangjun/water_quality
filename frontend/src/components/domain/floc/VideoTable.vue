@@ -225,7 +225,7 @@ function formatSize(bytes: number) {
       class="table-pagination"
     />
 
-    <el-dialog v-model="extractDialog" title="视频抽帧" width="460px">
+    <el-dialog v-model="extractDialog" title="视频抽帧" width="460px" append-to-body>
       <el-form label-width="110px">
         <el-form-item label="视频">
           <span class="dialog-video-name">{{ extractForm.video?.name }}</span>
