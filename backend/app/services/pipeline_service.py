@@ -72,6 +72,69 @@ def _floor_minute(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, errors="coerce").dt.floor("min")
 
 
+def _norm_header(value: Any) -> str:
+    """归一化表头：去掉所有空白（含表头里的换行）并转小写，便于按“名称”匹配。"""
+    return "".join(str(value).split()).casefold()
+
+
+def _find_header_row(raw: pd.DataFrame, marker: str = "时间", max_scan: int = 10) -> int:
+    """在前若干行里定位真正的表头行（含“时间”列那一行），跳过标题/查询信息行。"""
+    marker_n = _norm_header(marker)
+    for i in range(min(max_scan, len(raw))):
+        if any(_norm_header(v) == marker_n for v in raw.iloc[i].tolist()):
+            return i
+    raise ValueError(f"未能定位表头行：前 {max_scan} 行内未找到“{marker}”列")
+
+
+def _load_named_columns(
+    path: str,
+    alias_map: dict[str, list[str]],
+    required: list[str],
+) -> pd.DataFrame:
+    """按表头“名称”取列，对列顺序变化/新增列鲁棒；缺必需列时明确报错而非静默取错列。
+
+    alias_map：目标字段 -> 可接受的表头名（同义词，按归一化后匹配）。
+    列会变时只需维护这张别名表，读错列会立刻报错，不会把别的列误当标签。
+    """
+    raw = pd.read_excel(path, header=None)
+    header_row = _find_header_row(raw)
+    header_idx = {_norm_header(v): i for i, v in enumerate(raw.iloc[header_row].tolist())}
+    data = raw.iloc[header_row + 1 :].reset_index(drop=True)
+
+    resolved: dict[str, pd.Series] = {}
+    missing: list[str] = []
+    for field, aliases in alias_map.items():
+        col = next((header_idx[_norm_header(a)] for a in aliases if _norm_header(a) in header_idx), None)
+        if col is None:
+            if field in required:
+                missing.append(field)
+            continue
+        resolved[field] = data[col]
+    if missing:
+        actual = [str(v) for v in raw.iloc[header_row].tolist() if str(v) != "nan"]
+        raise ValueError(
+            f"{os.path.basename(path)} 缺少必需列 {missing}（可接受别名 "
+            f"{ {k: alias_map[k] for k in missing} }）；实际表头为 {actual}。"
+            "请在 WATER_QUALITY_COLUMNS / FLOW_COLUMNS 别名表中补充对应列名。"
+        )
+    return pd.DataFrame(resolved)
+
+
+# 列名 -> 可接受的表头别名（列顺序变化时按名匹配，列改名时在此补别名）
+WATER_QUALITY_COLUMNS: dict[str, list[str]] = {
+    "timestamp": ["时间"],
+    "raw_turbidity": ["原水浊度"],
+    "raw_ph": ["原水PH", "原水pH", "原水ph"],
+    # 出水浊度标签来源：二期西出水浊度（若改用其它工艺段，在此换名即可）
+    "effluent_turbidity": ["二期西出水浊度"],
+}
+
+FLOW_COLUMNS: dict[str, list[str]] = {
+    "timestamp": ["时间"],
+    "flow_rate": ["二期西池进水流量"],
+}
+
+
 def load_chemical(path: str) -> pd.DataFrame:
     df = pd.read_excel(path, sheet_name=0)
     df = df.rename(columns={"create_date_time": "timestamp"})
@@ -82,26 +145,26 @@ def load_chemical(path: str) -> pd.DataFrame:
 
 
 def load_water_quality(path: str) -> pd.DataFrame:
-    # 前 3 行为标题/查询信息；列位置：1=时间 2=原水浊度 4=原水PH 9=二期西出水浊度
-    df = pd.read_excel(path, skiprows=3, header=None)
+    # 按表头名取列（对列顺序变化鲁棒）：时间 / 原水浊度 / 原水PH / 二期西出水浊度
+    df = _load_named_columns(path, WATER_QUALITY_COLUMNS, required=list(WATER_QUALITY_COLUMNS))
     out = pd.DataFrame(
         {
-            "timestamp": _floor_minute(df[1]),
-            "raw_turbidity": pd.to_numeric(df[2], errors="coerce"),
-            "raw_ph": pd.to_numeric(df[4], errors="coerce"),
-            "effluent_turbidity": pd.to_numeric(df[9], errors="coerce"),
+            "timestamp": _floor_minute(df["timestamp"]),
+            "raw_turbidity": pd.to_numeric(df["raw_turbidity"], errors="coerce"),
+            "raw_ph": pd.to_numeric(df["raw_ph"], errors="coerce"),
+            "effluent_turbidity": pd.to_numeric(df["effluent_turbidity"], errors="coerce"),
         }
     ).dropna(subset=["timestamp"])
     return out.groupby("timestamp", as_index=False).mean()
 
 
 def load_flow(path: str) -> pd.DataFrame:
-    # 列位置：1=时间 7=二期西池进水流量
-    df = pd.read_excel(path, skiprows=3, header=None)
+    # 按表头名取列：时间 / 二期西池进水流量
+    df = _load_named_columns(path, FLOW_COLUMNS, required=list(FLOW_COLUMNS))
     out = pd.DataFrame(
         {
-            "timestamp": _floor_minute(df[1]),
-            "flow_rate": pd.to_numeric(df[7], errors="coerce"),
+            "timestamp": _floor_minute(df["timestamp"]),
+            "flow_rate": pd.to_numeric(df["flow_rate"], errors="coerce"),
         }
     ).dropna(subset=["timestamp"])
     return out.groupby("timestamp", as_index=False).mean()

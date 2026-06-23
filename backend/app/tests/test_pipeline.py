@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 import pandas as pd
+import pytest
 
 from app.main import app
 from app.services import pipeline_service
@@ -88,6 +89,41 @@ def test_align_training_samples_uses_lag_and_filters_bad_label():
     assert train.iloc[0]["target_time"] == pd.Timestamp("2025-01-01 00:48:00")
     assert train.iloc[0]["target_effluent_turbidity"] == 0.4
     assert label_stats["range_removed"] == 1
+
+
+def _write_water_quality_xlsx(path, header: list, data_rows: list) -> None:
+    """构造带 3 行标题 + 自定义表头的水质表，用于测试按名取列。"""
+    rows = [["水质数据"], ["查询日期：x"], ["起止时间：x"], header, *data_rows]
+    pd.DataFrame(rows).to_excel(path, header=False, index=False)
+
+
+def test_water_quality_loaded_by_name_tolerates_reordering(tmp_path):
+    """列顺序打乱并新增无关列时，仍按表头名取对二期西出水浊度，而非按位置取错。"""
+    path = tmp_path / "x_water_quality.xlsx"
+    _write_water_quality_xlsx(
+        path,
+        header=["时间", "二期西出水浊度", "新增无关列", "原水\n浊度", "序号", "原水\nPH"],
+        data_rows=[
+            ["2025-09-01 00:00:00", 0.99, 123, 5.5, 1, 7.7],
+            ["2025-09-01 00:01:00", 0.88, 123, 5.6, 2, 7.6],
+        ],
+    )
+    out = pipeline_service.load_water_quality(str(path))
+    assert out["effluent_turbidity"].tolist() == [0.99, 0.88]
+    assert out["raw_ph"].tolist() == [7.7, 7.6]
+    assert out["raw_turbidity"].tolist() == [5.5, 5.6]
+
+
+def test_water_quality_missing_required_column_raises(tmp_path):
+    """缺少必需列（出水浊度标签）时必须报错，而不是静默产出错误训练数据。"""
+    path = tmp_path / "bad_water_quality.xlsx"
+    _write_water_quality_xlsx(
+        path,
+        header=["时间", "原水浊度", "原水PH"],
+        data_rows=[["2025-09-01 00:00:00", 3.0, 7.5]],
+    )
+    with pytest.raises(ValueError, match="effluent_turbidity"):
+        pipeline_service.load_water_quality(str(path))
 
 
 def test_quality_report_is_written(tmp_path, monkeypatch):
