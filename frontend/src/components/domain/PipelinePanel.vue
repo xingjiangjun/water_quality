@@ -214,12 +214,12 @@ const statCards = computed(() => {
           <el-upload
             drag
             :show-file-list="false"
-            accept=".xlsx"
+            accept=".xlsx,.csv"
             :http-request="handleUpload"
             class="file-upload"
           >
             <el-icon class="upload-icon" :size="36"><UploadFilled /></el-icon>
-            <div class="el-upload__text">拖拽 xlsx 到此处，或<em>点击上传</em></div>
+            <div class="el-upload__text">拖拽 xlsx / csv 到此处，或<em>点击上传</em></div>
             <div class="upload-tip">
               文件名需包含类别关键字：chemical / water_quality / flow / temperature / 加药指标
             </div>

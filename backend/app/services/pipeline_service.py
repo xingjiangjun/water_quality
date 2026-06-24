@@ -72,6 +72,19 @@ def _floor_minute(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, errors="coerce").dt.floor("min")
 
 
+def _read_table(path: str, header: int | None = 0) -> pd.DataFrame:
+    """统一读 xlsx / csv。CSV 自动尝试常见编码（水厂导出多为 GBK/GB18030）。"""
+    if str(path).lower().endswith(".csv"):
+        last_err: Exception | None = None
+        for encoding in ("utf-8-sig", "gb18030", "latin-1"):
+            try:
+                return pd.read_csv(path, header=header, encoding=encoding)
+            except UnicodeDecodeError as exc:
+                last_err = exc
+        raise ValueError(f"{os.path.basename(path)} 无法以 utf-8/gb18030 解码") from last_err
+    return pd.read_excel(path, header=header)
+
+
 def _norm_header(value: Any) -> str:
     """归一化表头：去掉所有空白（含表头里的换行）并转小写，便于按“名称”匹配。"""
     return "".join(str(value).split()).casefold()
@@ -96,7 +109,7 @@ def _load_named_columns(
     alias_map：目标字段 -> 可接受的表头名（同义词，按归一化后匹配）。
     列会变时只需维护这张别名表，读错列会立刻报错，不会把别的列误当标签。
     """
-    raw = pd.read_excel(path, header=None)
+    raw = _read_table(path, header=None)
     header_row = _find_header_row(raw)
     header_idx = {_norm_header(v): i for i, v in enumerate(raw.iloc[header_row].tolist())}
     data = raw.iloc[header_row + 1 :].reset_index(drop=True)
@@ -136,7 +149,7 @@ FLOW_COLUMNS: dict[str, list[str]] = {
 
 
 def load_chemical(path: str) -> pd.DataFrame:
-    df = pd.read_excel(path, sheet_name=0)
+    df = _read_table(path, header=0)
     df = df.rename(columns={"create_date_time": "timestamp"})
     df["timestamp"] = _floor_minute(df["timestamp"])
     out = df[["timestamp", "pac2", "cqczd2"]].dropna(subset=["timestamp"])
@@ -172,7 +185,7 @@ def load_flow(path: str) -> pd.DataFrame:
 
 def load_temperature(path: str) -> pd.DataFrame:
     # 宽表：奇数列为日期、偶数列为温度
-    raw = pd.read_excel(path, sheet_name=0, header=None)
+    raw = _read_table(path, header=None)
     records: list[dict] = []
     for col in range(0, raw.shape[1], 2):
         if col + 1 >= raw.shape[1]:
@@ -187,7 +200,7 @@ def load_temperature(path: str) -> pd.DataFrame:
 
 def load_dosing_index(path: str, year: int) -> pd.DataFrame:
     """解析「4.25-7.18」式时段 → [start, end) 区间表。"""
-    df = pd.read_excel(path)
+    df = _read_table(path, header=0)
     rows: list[dict] = []
     for _, row in df.iterrows():
         period = str(row.iloc[0]).strip()
@@ -231,7 +244,8 @@ def _scan_files() -> list[dict[str, Any]]:
     for base, source in [(MANUAL_DATA_DIR, "manual"), (UPLOAD_DATA_DIR, "upload")]:
         if not base.exists():
             continue
-        for path in sorted(glob.glob(str(base / "*.xlsx"))):
+        paths = glob.glob(str(base / "*.xlsx")) + glob.glob(str(base / "*.csv"))
+        for path in sorted(paths):
             name = os.path.basename(path)
             files.append(
                 {
@@ -309,6 +323,10 @@ def list_files() -> list[dict[str, Any]]:
 
 
 def save_uploaded_file(filename: str, content: bytes) -> dict[str, Any]:
+    # 仅取文件名末段，防目录穿越
+    filename = Path(filename).name.replace("\\", "_").strip()
+    if not filename or filename in (".", ".."):
+        raise ValueError("非法的文件名")
     category = detect_category(filename)
     if category is None:
         raise ValueError(

@@ -114,6 +114,23 @@ def test_water_quality_loaded_by_name_tolerates_reordering(tmp_path):
     assert out["raw_turbidity"].tolist() == [5.5, 5.6]
 
 
+def test_water_quality_reads_gb18030_csv(tmp_path):
+    """水厂常见 GB18030 中文 CSV 应能正确读取（与 xlsx 同一套按名取列逻辑）。"""
+    path = tmp_path / "x_water_quality.csv"
+    rows = [
+        ["水质数据"],
+        ["查询日期：x"],
+        ["起止时间：x"],
+        ["时间", "原水浊度", "原水PH", "二期西出水浊度"],
+        ["2025-09-01 00:00:00", 3.0, 7.5, 0.28],
+        ["2025-09-01 00:01:00", 3.1, 7.6, 0.26],
+    ]
+    pd.DataFrame(rows).to_csv(path, header=False, index=False, encoding="gb18030")
+    out = pipeline_service.load_water_quality(str(path))
+    assert out.shape[0] == 2
+    assert out["effluent_turbidity"].tolist() == [0.28, 0.26]
+
+
 def test_water_quality_missing_required_column_raises(tmp_path):
     """缺少必需列（出水浊度标签）时必须报错，而不是静默产出错误训练数据。"""
     path = tmp_path / "bad_water_quality.xlsx"

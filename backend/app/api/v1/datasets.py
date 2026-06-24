@@ -26,10 +26,10 @@ def list_data_files() -> list[dict]:
 
 @router.post("/files")
 async def upload_data_file(file: UploadFile = File(...)) -> dict:
-    """上传水厂导出 xlsx，按文件名关键字自动归类。"""
+    """上传水厂导出 xlsx / csv，按文件名关键字自动归类。"""
     filename = file.filename or ""
-    if not filename.lower().endswith(".xlsx"):
-        raise HTTPException(status_code=400, detail="仅支持 xlsx 格式的数据文件")
+    if not filename.lower().endswith((".xlsx", ".csv")):
+        raise HTTPException(status_code=400, detail="仅支持 xlsx / csv 格式的数据文件")
     content = await file.read()
     if len(content) > MAX_DATA_FILE_SIZE:
         raise HTTPException(status_code=400, detail="文件超过 50 MB 限制")
