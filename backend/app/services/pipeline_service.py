@@ -72,8 +72,9 @@ def detect_category(filename: str, path: str | None = None) -> str | None:
     return None
 
 
-def _floor_minute(series: pd.Series) -> pd.Series:
-    return pd.to_datetime(series, errors="coerce").dt.floor("min")
+def _floor_minute(series: pd.Series, dayfirst: bool = False) -> pd.Series:
+    # dayfirst：合并表时间为「日/月/年」格式（如 18/6/2026），需显式按日在前解析
+    return pd.to_datetime(series, errors="coerce", dayfirst=dayfirst).dt.floor("min")
 
 
 def _read_table(path: str, header: int | None = 0, nrows: int | None = None) -> pd.DataFrame:
@@ -227,7 +228,7 @@ def load_wq_flow(path: str) -> pd.DataFrame:
     )
     out = pd.DataFrame(
         {
-            "timestamp": _floor_minute(df["timestamp"]),
+            "timestamp": _floor_minute(df["timestamp"], dayfirst=True),
             "raw_turbidity": pd.to_numeric(df["raw_turbidity"], errors="coerce"),
             "raw_ph": pd.to_numeric(df["raw_ph"], errors="coerce"),
             "flow_rate": pd.to_numeric(df["flow_rate"], errors="coerce"),

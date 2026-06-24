@@ -134,9 +134,10 @@ def test_water_quality_reads_gb18030_csv(tmp_path):
 def test_wq_flow_merged_table_detected_and_loaded(tmp_path):
     """合并水质流量表（tag 列名、文件名无关键字）应按内容识别为 wq_flow 并正确取列。"""
     path = tmp_path / "西区合并导出.csv"
+    # 时间列名为 datetime，且为「日/月/年」格式（6/7 必须解析成 7 月 6 日而非 6 月 7 日）
     pd.DataFrame(
         {
-            "datatime": ["2025-09-01 00:00:00", "2025-09-01 00:01:00"],
+            "datetime": ["18/6/2026 00:00:39", "6/7/2026 00:01:39"],
             "tagd_ysph": [7.5, 7.6],
             "taga_jsw": [1600, 1620],   # 二期西池进水流量
             "tagd_yszd": [3.0, 3.1],    # 原水浊度
@@ -148,8 +149,10 @@ def test_wq_flow_merged_table_detected_and_loaded(tmp_path):
     # 文件名不含任何关键字，仍按内容判为 wq_flow
     assert pipeline_service.detect_category(path.name, str(path)) == "wq_flow"
 
-    out = pipeline_service.load_wq_flow(str(path))
+    out = pipeline_service.load_wq_flow(str(path)).sort_values("timestamp").reset_index(drop=True)
     assert list(out.columns) == ["timestamp", "raw_turbidity", "raw_ph", "flow_rate", "effluent_turbidity"]
+    # day-first 解析：6/7/2026 → 7 月 6 日
+    assert [str(t) for t in out["timestamp"]] == ["2026-06-18 00:00:00", "2026-07-06 00:01:00"]
     assert out["flow_rate"].tolist() == [1600.0, 1620.0]
     assert out["effluent_turbidity"].tolist() == [0.28, 0.26]
     # 原水温度不从该表取（仍由日级水温表提供）
