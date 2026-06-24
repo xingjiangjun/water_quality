@@ -708,14 +708,19 @@ def run_pipeline(
         if f["category"] and not f["parse_error"]:
             by_category.setdefault(f["category"], []).append(f)
 
-    # 水质+流量可以是合并表（wq_flow），也可以是旧的两张分表（water_quality + flow）
-    combined = "wq_flow" in by_category
-    required = ["chemical", "temperature", "加药指标"] + (
-        ["wq_flow"] if combined else ["water_quality", "flow"]
-    )
-    missing = [k for k in required if k not in by_category]
+    # 必需：投药表 + 水质/流量来源（合并表 wq_flow，或旧的 water_quality + flow 两张分表）。
+    # 水温表、加药指标为可选：缺失时对应特征留空，补全后重跑即可纳入。
+    has_wq_flow = "wq_flow" in by_category
+    has_legacy = "water_quality" in by_category and "flow" in by_category
+    has_temperature = "temperature" in by_category
+    has_dosing = "加药指标" in by_category
+    missing: list[str] = []
+    if "chemical" not in by_category:
+        missing.append("chemical（投药表）")
+    if not (has_wq_flow or has_legacy):
+        missing.append("水质/流量数据（wq_flow 合并表，或 water_quality + flow 两张分表）")
     if missing:
-        raise ValueError("缺少以下类别的数据文件：" + "、".join(missing))
+        raise ValueError("缺少以下必需数据：" + "、".join(missing))
 
     def load_category(category: str) -> pd.DataFrame:
         frames = []
@@ -743,38 +748,61 @@ def run_pipeline(
         return merged.groupby("timestamp", as_index=False).mean().sort_values("timestamp")
 
     chemical = load_category("chemical")
-    if combined:
-        wq_flow = load_category("wq_flow")
-        source_desc = f"水质流量合并表 {len(wq_flow)} 行"
-    else:
+
+    # 拼出统一的「水质+流量」表（列：timestamp/raw_turbidity/raw_ph/flow_rate/effluent_turbidity）。
+    # 合并表与旧分表可同时利用：旧分表补足合并表未覆盖的更早时段（如 9 月），重叠处优先用合并表。
+    wq_sources: list[pd.DataFrame] = []
+    source_parts: list[str] = []
+    if has_wq_flow:
+        wqf = load_category("wq_flow")
+        wq_sources.append(wqf)
+        source_parts.append(f"合并表 {len(wqf)} 行")
+    if has_legacy:
         wq = load_category("water_quality")
         flow = load_category("flow")
-        source_desc = f"water_quality {len(wq)} 行 / flow {len(flow)} 行"
-    temperature = load_category("temperature")
-    dosing_index = load_category("加药指标")
+        legacy = wq.merge(flow, on="timestamp", how="inner")  # 旧水质表无流量，需与旧流量表按分钟对齐
+        wq_sources.append(legacy)
+        source_parts.append(f"旧水质×流量 {len(legacy)} 行")
+    wq_all = pd.concat(wq_sources, ignore_index=True)
+    overlap = int(wq_all["timestamp"].duplicated().sum())
+    # wq_flow 在前，keep="first" 即重叠时刻优先采用合并表
+    wq_all = wq_all.drop_duplicates(subset="timestamp", keep="first").sort_values("timestamp")
+    if overlap and has_wq_flow and has_legacy:
+        warnings.append(f"合并表与旧水质/流量表有 {overlap} 分钟时段重叠，重叠处优先采用合并表数据")
+
+    temperature = load_category("temperature") if has_temperature else None
+    dosing_index = load_category("加药指标") if has_dosing else None
     step(
         "读取原始表",
-        f"chemical {len(chemical)} 行 / {source_desc} / "
-        f"水温 {len(temperature)} 天 / 加药指标 {len(dosing_index)} 个时段",
+        f"chemical {len(chemical)} 行 / 水质流量 {' + '.join(source_parts)} / "
+        f"水温 {len(temperature) if temperature is not None else '缺'} 天 / "
+        f"加药指标 {len(dosing_index) if dosing_index is not None else '缺'} 个时段",
     )
 
-    if combined:
-        merged = chemical.merge(wq_flow, on="timestamp", how="inner")
-    else:
-        merged = chemical.merge(wq, on="timestamp", how="inner").merge(flow, on="timestamp", how="inner")
+    merged = chemical.merge(wq_all, on="timestamp", how="inner")
     merged = merged.sort_values("timestamp").reset_index(drop=True)
     if merged.empty:
         raise ValueError("各分钟级表没有重叠时段，无法合并，请检查数据时间范围")
     step("分钟栅格交集合并", f"{merged['timestamp'].min()} ~ {merged['timestamp'].max()}，共 {len(merged)} 行")
 
-    merged["date"] = merged["timestamp"].dt.normalize()
-    merged = merged.merge(temperature, on="date", how="left").drop(columns=["date"])
+    # 水温（日级，可选）：缺失时 raw_temperature 留空，模型训练时可不选该特征
+    if temperature is not None:
+        merged["date"] = merged["timestamp"].dt.normalize()
+        merged = merged.merge(temperature, on="date", how="left").drop(columns=["date"])
+    else:
+        merged["raw_temperature"] = float("nan")
+        warnings.append("缺少水温表，raw_temperature 暂留空（补到后重跑即可纳入该特征）")
+
+    # 加药指标（分时段，可选）：缺失时 dosing_index_kg_per_kt 留空
     merged["dosing_index_kg_per_kt"] = None
-    for _, row in dosing_index.iterrows():
-        mask = merged["timestamp"] >= row["start"]
-        if pd.notna(row["end"]) and row["end"] is not None:
-            mask &= merged["timestamp"] < row["end"]
-        merged.loc[mask, "dosing_index_kg_per_kt"] = row["dosing_index_kg_per_kt"]
+    if dosing_index is not None:
+        for _, row in dosing_index.iterrows():
+            mask = merged["timestamp"] >= row["start"]
+            if pd.notna(row["end"]) and row["end"] is not None:
+                mask &= merged["timestamp"] < row["end"]
+            merged.loc[mask, "dosing_index_kg_per_kt"] = row["dosing_index_kg_per_kt"]
+    else:
+        warnings.append("缺少加药指标表，dosing_index_kg_per_kt 暂留空")
 
     merged["coagulant_dosage_kg_per_kt"] = [
         round(pump_rate_to_kg_per_kt(p, concentration, f), 2)
@@ -808,8 +836,9 @@ def run_pipeline(
         f"启用 {len(enabled_rules)} 条区间规则，剩余 {len(cleaned)} 行",
     )
 
-    # 标签侧单独清洗 effluent_turbidity（有效值/区间/卡值），再做 t+48 对齐
-    train, label_stats = align_training_samples(cleaned, wq, lag_minutes, range_rules)
+    # 标签侧单独清洗 effluent_turbidity（有效值/区间/卡值），再做 t+48 对齐。
+    # 标签源用统一的 wq_all（合并表 + 旧分表并集），覆盖全时段，而非仅旧分表
+    train, label_stats = align_training_samples(cleaned, wq_all, lag_minutes, range_rules)
     step(
         "标签清洗",
         f"标签侧剔除 {label_stats['total_removed']} 行：无效值 {label_stats['invalid_removed']}、"
