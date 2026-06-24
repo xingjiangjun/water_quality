@@ -221,7 +221,8 @@ const statCards = computed(() => {
             <el-icon class="upload-icon" :size="36"><UploadFilled /></el-icon>
             <div class="el-upload__text">拖拽 xlsx / csv 到此处，或<em>点击上传</em></div>
             <div class="upload-tip">
-              文件名需包含类别关键字：chemical / water_quality / flow / temperature / 加药指标
+              文件名需包含类别关键字：chemical / water_quality / flow / temperature / 加药指标；
+              合并水质流量表（含 tagd_yszd 等列）按内容自动识别，文件名无需含关键字
             </div>
           </el-upload>
 

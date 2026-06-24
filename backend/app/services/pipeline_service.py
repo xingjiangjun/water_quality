@@ -38,6 +38,7 @@ CATEGORY_KEYWORDS = {
     "chemical": "投药表（pac2 泵流量、澄清池浊度）",
     "water_quality": "水质表（原水浊度/pH、二期西出水浊度）",
     "flow": "流量表（二期西池进水流量）",
+    "wq_flow": "水质流量合并表（原水浊度/pH、二期西进水流量、二期西沉清池出水浊度）",
     "temperature": "水温表（日级）",
     "加药指标": "加药指标表（分时段 PAC 设定 kg/kt）",
 }
@@ -61,7 +62,10 @@ DEFAULT_RANGE_RULES: list[dict[str, Any]] = [
 
 # ---------- 单表解析 ----------
 
-def detect_category(filename: str) -> str | None:
+def detect_category(filename: str, path: str | None = None) -> str | None:
+    # 合并水质流量表为 csv、列名是 tag 代码，按内容优先判定，避免被 flow/water_quality 关键字误判
+    if path is not None and str(path).lower().endswith(".csv") and _looks_like_wq_flow(path):
+        return "wq_flow"
     for keyword in CATEGORY_KEYWORDS:
         if keyword in filename:
             return keyword
@@ -72,17 +76,34 @@ def _floor_minute(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, errors="coerce").dt.floor("min")
 
 
-def _read_table(path: str, header: int | None = 0) -> pd.DataFrame:
+def _read_table(path: str, header: int | None = 0, nrows: int | None = None) -> pd.DataFrame:
     """统一读 xlsx / csv。CSV 自动尝试常见编码（水厂导出多为 GBK/GB18030）。"""
     if str(path).lower().endswith(".csv"):
         last_err: Exception | None = None
         for encoding in ("utf-8-sig", "gb18030", "latin-1"):
             try:
-                return pd.read_csv(path, header=header, encoding=encoding)
+                return pd.read_csv(path, header=header, nrows=nrows, encoding=encoding)
             except UnicodeDecodeError as exc:
                 last_err = exc
         raise ValueError(f"{os.path.basename(path)} 无法以 utf-8/gb18030 解码") from last_err
-    return pd.read_excel(path, header=header)
+    return pd.read_excel(path, header=header, nrows=nrows)
+
+
+# 合并水质流量表的独特 tag 列（任两个出现即判定为该表，避免误判）
+WQ_FLOW_MARKER_COLUMNS = {"tagd_yszd", "tagd_bzdw", "taga_jsw", "tagd_ysph"}
+
+
+def _looks_like_wq_flow(path: str) -> bool:
+    """按内容判定是否为合并水质流量表（含独特 tag 列名），用于文件名无关键字时识别。"""
+    try:
+        raw = _read_table(path, header=None, nrows=10)
+    except Exception:
+        return False
+    for i in range(len(raw)):
+        names = {_norm_header(v) for v in raw.iloc[i].tolist()}
+        if len(WQ_FLOW_MARKER_COLUMNS & names) >= 2:
+            return True
+    return False
 
 
 def _norm_header(value: Any) -> str:
@@ -90,19 +111,20 @@ def _norm_header(value: Any) -> str:
     return "".join(str(value).split()).casefold()
 
 
-def _find_header_row(raw: pd.DataFrame, marker: str = "时间", max_scan: int = 10) -> int:
-    """在前若干行里定位真正的表头行（含“时间”列那一行），跳过标题/查询信息行。"""
-    marker_n = _norm_header(marker)
+def _find_header_row(raw: pd.DataFrame, markers: tuple[str, ...] = ("时间",), max_scan: int = 10) -> int:
+    """在前若干行里定位真正的表头行（含时间列那一行），跳过标题/查询信息行。"""
+    marker_set = {_norm_header(m) for m in markers}
     for i in range(min(max_scan, len(raw))):
-        if any(_norm_header(v) == marker_n for v in raw.iloc[i].tolist()):
+        if any(_norm_header(v) in marker_set for v in raw.iloc[i].tolist()):
             return i
-    raise ValueError(f"未能定位表头行：前 {max_scan} 行内未找到“{marker}”列")
+    raise ValueError(f"未能定位表头行：前 {max_scan} 行内未找到时间列（{'/'.join(markers)}）")
 
 
 def _load_named_columns(
     path: str,
     alias_map: dict[str, list[str]],
     required: list[str],
+    markers: tuple[str, ...] = ("时间",),
 ) -> pd.DataFrame:
     """按表头“名称”取列，对列顺序变化/新增列鲁棒；缺必需列时明确报错而非静默取错列。
 
@@ -110,7 +132,7 @@ def _load_named_columns(
     列会变时只需维护这张别名表，读错列会立刻报错，不会把别的列误当标签。
     """
     raw = _read_table(path, header=None)
-    header_row = _find_header_row(raw)
+    header_row = _find_header_row(raw, markers)
     header_idx = {_norm_header(v): i for i, v in enumerate(raw.iloc[header_row].tolist())}
     data = raw.iloc[header_row + 1 :].reset_index(drop=True)
 
@@ -128,7 +150,7 @@ def _load_named_columns(
         raise ValueError(
             f"{os.path.basename(path)} 缺少必需列 {missing}（可接受别名 "
             f"{ {k: alias_map[k] for k in missing} }）；实际表头为 {actual}。"
-            "请在 WATER_QUALITY_COLUMNS / FLOW_COLUMNS 别名表中补充对应列名。"
+            "请在 WATER_QUALITY_COLUMNS / FLOW_COLUMNS / WQ_FLOW_COLUMNS 别名表中补充对应列名。"
         )
     return pd.DataFrame(resolved)
 
@@ -146,6 +168,18 @@ FLOW_COLUMNS: dict[str, list[str]] = {
     "timestamp": ["时间"],
     "flow_rate": ["二期西池进水流量"],
 }
+
+# 合并水质流量表（水质表 + 流量表合并，列名为 tag 代码）。时间列名 datatime。
+# 原水温度 tagd_yswd 多为 0，温度仍由日级水温表提供，这里不取（同原逻辑）。
+WQ_FLOW_COLUMNS: dict[str, list[str]] = {
+    "timestamp": ["datatime", "datetime", "时间"],
+    "raw_turbidity": ["tagd_yszd"],
+    "raw_ph": ["tagd_ysph"],
+    "flow_rate": ["taga_jsw"],
+    # 出水浊度标签来源：二期西沉清池出水浊度（与原“二期西出水浊度”等同）
+    "effluent_turbidity": ["tagd_bzdw"],
+}
+WQ_FLOW_TIME_MARKERS = ("datatime", "datetime", "时间")
 
 
 def load_chemical(path: str) -> pd.DataFrame:
@@ -178,6 +212,26 @@ def load_flow(path: str) -> pd.DataFrame:
         {
             "timestamp": _floor_minute(df["timestamp"]),
             "flow_rate": pd.to_numeric(df["flow_rate"], errors="coerce"),
+        }
+    ).dropna(subset=["timestamp"])
+    return out.groupby("timestamp", as_index=False).mean()
+
+
+def load_wq_flow(path: str) -> pd.DataFrame:
+    """合并水质流量表：一张表同时提供原水浊度/pH、二期西进水流量、出水浊度标签。
+
+    取代原先分开的 water_quality + flow 两张表。列名为 tag 代码，按名取列。
+    """
+    df = _load_named_columns(
+        path, WQ_FLOW_COLUMNS, required=list(WQ_FLOW_COLUMNS), markers=WQ_FLOW_TIME_MARKERS
+    )
+    out = pd.DataFrame(
+        {
+            "timestamp": _floor_minute(df["timestamp"]),
+            "raw_turbidity": pd.to_numeric(df["raw_turbidity"], errors="coerce"),
+            "raw_ph": pd.to_numeric(df["raw_ph"], errors="coerce"),
+            "flow_rate": pd.to_numeric(df["flow_rate"], errors="coerce"),
+            "effluent_turbidity": pd.to_numeric(df["effluent_turbidity"], errors="coerce"),
         }
     ).dropna(subset=["timestamp"])
     return out.groupby("timestamp", as_index=False).mean()
@@ -229,6 +283,7 @@ LOADERS: dict[str, Callable[[str], pd.DataFrame]] = {
     "chemical": load_chemical,
     "water_quality": load_water_quality,
     "flow": load_flow,
+    "wq_flow": load_wq_flow,
     "temperature": load_temperature,
 }
 
@@ -253,7 +308,7 @@ def _scan_files() -> list[dict[str, Any]]:
                     "name": name,
                     "path": path,
                     "source": source,
-                    "category": detect_category(name),
+                    "category": detect_category(name, path),
                     "size_bytes": os.path.getsize(path),
                     "mtime": os.path.getmtime(path),
                 }
@@ -327,15 +382,18 @@ def save_uploaded_file(filename: str, content: bytes) -> dict[str, Any]:
     filename = Path(filename).name.replace("\\", "_").strip()
     if not filename or filename in (".", ".."):
         raise ValueError("非法的文件名")
-    category = detect_category(filename)
-    if category is None:
-        raise ValueError(
-            "无法从文件名识别数据类别，请在文件名中包含："
-            + " / ".join(CATEGORY_KEYWORDS)
-        )
     UPLOAD_DATA_DIR.mkdir(parents=True, exist_ok=True)
     path = UPLOAD_DATA_DIR / filename
+    # 先落盘再识别：合并水质流量表按文件内容判类，文件名不含关键字也能识别
     path.write_bytes(content)
+    category = detect_category(filename, str(path))
+    if category is None:
+        path.unlink(missing_ok=True)
+        raise ValueError(
+            "无法识别数据类别。文件名需包含关键字（"
+            + " / ".join(k for k in CATEGORY_KEYWORDS if k != "wq_flow")
+            + "）；合并水质流量表需含 tagd_yszd / taga_jsw 等列。"
+        )
     entry = {
         "file_id": _file_id(str(path)),
         "name": filename,
@@ -649,7 +707,12 @@ def run_pipeline(
         if f["category"] and not f["parse_error"]:
             by_category.setdefault(f["category"], []).append(f)
 
-    missing = [k for k in ["chemical", "water_quality", "flow", "temperature", "加药指标"] if k not in by_category]
+    # 水质+流量可以是合并表（wq_flow），也可以是旧的两张分表（water_quality + flow）
+    combined = "wq_flow" in by_category
+    required = ["chemical", "temperature", "加药指标"] + (
+        ["wq_flow"] if combined else ["water_quality", "flow"]
+    )
+    missing = [k for k in required if k not in by_category]
     if missing:
         raise ValueError("缺少以下类别的数据文件：" + "、".join(missing))
 
@@ -679,20 +742,28 @@ def run_pipeline(
         return merged.groupby("timestamp", as_index=False).mean().sort_values("timestamp")
 
     chemical = load_category("chemical")
-    wq = load_category("water_quality")
-    flow = load_category("flow")
+    if combined:
+        wq_flow = load_category("wq_flow")
+        source_desc = f"水质流量合并表 {len(wq_flow)} 行"
+    else:
+        wq = load_category("water_quality")
+        flow = load_category("flow")
+        source_desc = f"water_quality {len(wq)} 行 / flow {len(flow)} 行"
     temperature = load_category("temperature")
     dosing_index = load_category("加药指标")
     step(
         "读取原始表",
-        f"chemical {len(chemical)} 行 / water_quality {len(wq)} 行 / flow {len(flow)} 行 / "
+        f"chemical {len(chemical)} 行 / {source_desc} / "
         f"水温 {len(temperature)} 天 / 加药指标 {len(dosing_index)} 个时段",
     )
 
-    merged = chemical.merge(wq, on="timestamp", how="inner").merge(flow, on="timestamp", how="inner")
+    if combined:
+        merged = chemical.merge(wq_flow, on="timestamp", how="inner")
+    else:
+        merged = chemical.merge(wq, on="timestamp", how="inner").merge(flow, on="timestamp", how="inner")
     merged = merged.sort_values("timestamp").reset_index(drop=True)
     if merged.empty:
-        raise ValueError("三张分钟级表没有重叠时段，无法合并，请检查数据时间范围")
+        raise ValueError("各分钟级表没有重叠时段，无法合并，请检查数据时间范围")
     step("分钟栅格交集合并", f"{merged['timestamp'].min()} ~ {merged['timestamp'].max()}，共 {len(merged)} 行")
 
     merged["date"] = merged["timestamp"].dt.normalize()

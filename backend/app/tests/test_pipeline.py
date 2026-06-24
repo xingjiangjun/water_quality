@@ -131,6 +131,31 @@ def test_water_quality_reads_gb18030_csv(tmp_path):
     assert out["effluent_turbidity"].tolist() == [0.28, 0.26]
 
 
+def test_wq_flow_merged_table_detected_and_loaded(tmp_path):
+    """合并水质流量表（tag 列名、文件名无关键字）应按内容识别为 wq_flow 并正确取列。"""
+    path = tmp_path / "西区合并导出.csv"
+    pd.DataFrame(
+        {
+            "datatime": ["2025-09-01 00:00:00", "2025-09-01 00:01:00"],
+            "tagd_ysph": [7.5, 7.6],
+            "taga_jsw": [1600, 1620],   # 二期西池进水流量
+            "tagd_yszd": [3.0, 3.1],    # 原水浊度
+            "tagd_yswd": [0, 0],        # 原水温度（0，忽略，温度走日级水温表）
+            "tagd_bzdw": [0.28, 0.26],  # 二期西沉清池出水浊度 = 出水浊度标签
+        }
+    ).to_csv(path, index=False, encoding="gb18030")
+
+    # 文件名不含任何关键字，仍按内容判为 wq_flow
+    assert pipeline_service.detect_category(path.name, str(path)) == "wq_flow"
+
+    out = pipeline_service.load_wq_flow(str(path))
+    assert list(out.columns) == ["timestamp", "raw_turbidity", "raw_ph", "flow_rate", "effluent_turbidity"]
+    assert out["flow_rate"].tolist() == [1600.0, 1620.0]
+    assert out["effluent_turbidity"].tolist() == [0.28, 0.26]
+    # 原水温度不从该表取（仍由日级水温表提供）
+    assert "raw_temperature" not in out.columns
+
+
 def test_water_quality_missing_required_column_raises(tmp_path):
     """缺少必需列（出水浊度标签）时必须报错，而不是静默产出错误训练数据。"""
     path = tmp_path / "bad_water_quality.xlsx"

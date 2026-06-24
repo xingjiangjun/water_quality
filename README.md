@@ -91,6 +91,12 @@ cd backend
 的 `WATER_QUALITY_COLUMNS` / `FLOW_COLUMNS` 别名表里补上新列名即可，无需改动其它逻辑。
 出水浊度标签默认取「二期西出水浊度」，换工艺段也在该别名表里改。
 
+**合并水质流量表（wq_flow）**：水质表与流量表合并为一张表时也支持，列名为 tag 代码
+（`datatime` / `tagd_yszd` 原水浊度 / `tagd_ysph` 原水 pH / `taga_jsw` 二期西进水流量 /
+`tagd_bzdw` 二期西沉清池出水浊度＝出水浊度标签；`tagd_yswd` 原水温度多为 0，忽略，温度仍取日级水温表）。
+该表**按内容自动识别**（含 tag 列即判定），文件名无需含关键字；列名经 `WQ_FLOW_COLUMNS` 别名表映射。
+此时无需再单独提供 water_quality / flow 两张表；投药表、水温表、加药指标照旧。
+
 输出两个文件：
 
 | 文件 | 用途 |
