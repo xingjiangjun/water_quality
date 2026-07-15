@@ -38,8 +38,15 @@ const form = reactive({
 
 const currentAlgo = computed(() => algorithms.value.find((a) => a.name === form.algorithm))
 const currentDataset = computed(() => datasets.value.find((d) => d.name === form.dataset_name))
-// 当前数据集的特征（固定使用其默认特征）
-const usedFeatures = computed(() => currentDataset.value?.feature_catalog.filter((f) => f.default) ?? [])
+// 当前数据集的完整特征目录（可勾选；required 特征锁定必选）
+const featureCatalog = computed(() => currentDataset.value?.feature_catalog ?? [])
+const defaultFeatureNames = computed(() =>
+  featureCatalog.value.filter((f) => f.default || f.required).map((f) => f.name)
+)
+
+function restoreDefaultFeatures() {
+  form.features = [...defaultFeatureNames.value]
+}
 
 onMounted(async () => {
   try {
@@ -61,11 +68,11 @@ onMounted(async () => {
   }
 })
 
-// 切换数据集时，特征自动跟随该数据集的默认特征
+// 切换数据集时，勾选重置为该数据集的默认特征（required 始终包含）
 watch(
   () => form.dataset_name,
   () => {
-    form.features = usedFeatures.value.map((f) => f.name)
+    restoreDefaultFeatures()
   },
   { immediate: false }
 )
@@ -86,13 +93,20 @@ async function refreshExperiments() {
 }
 
 async function train() {
+  // required 特征（如折算投药指标）为剂量搜索的决策变量，强制并入
+  const required = featureCatalog.value.filter((f) => f.required).map((f) => f.name)
+  const features = [...new Set([...form.features, ...required])]
+  if (features.length === 0) {
+    ElMessage.warning('请至少勾选一个输入特征')
+    return
+  }
   training.value = true
   try {
     const exp = await runExperiment({
       name: form.name,
       dataset_name: form.dataset_name,
       algorithm: form.algorithm,
-      features: usedFeatures.value.map((f) => f.name),
+      features,
       params: form.params,
       train_ratio: form.train_ratio
     })
@@ -266,13 +280,33 @@ const importanceOption = computed<EChartsOption>(() => {
               <div v-if="currentAlgo" class="algo-desc">{{ currentAlgo.description }}</div>
             </el-form-item>
 
-            <el-form-item label="输入特征">
-              <div class="feature-list">
-                <el-tag v-for="f in usedFeatures" :key="f.name" size="small" effect="plain" class="feature-tag">
-                  {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
-                </el-tag>
+            <el-form-item>
+              <template #label>
+                <span>输入特征（已选 {{ form.features.length }} 个）</span>
+                <el-button link type="primary" size="small" style="margin-left: 8px" @click="restoreDefaultFeatures">
+                  恢复默认
+                </el-button>
+              </template>
+              <el-checkbox-group v-model="form.features" class="feature-list">
+                <el-tooltip
+                  v-for="f in featureCatalog"
+                  :key="f.name"
+                  :content="f.required ? `${f.reason}（必选，自动包含）` : f.reason"
+                  placement="top"
+                >
+                  <el-checkbox
+                    :value="f.name"
+                    :disabled="f.required"
+                    :class="{ 'feature-discouraged': f.group === 'discouraged' }"
+                  >
+                    {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
+                    <span v-if="f.group === 'discouraged'" class="feature-warn">⚠</span>
+                  </el-checkbox>
+                </el-tooltip>
+              </el-checkbox-group>
+              <div class="feature-fixed-hint">
+                带 ⚠ 的特征不建议用于正向模型（悬停查看原因）；折算投药指标为剂量搜索决策变量，必选。
               </div>
-              <div class="feature-fixed-hint">固定使用该数据集的全部特征（{{ usedFeatures.length }} 个）。</div>
             </el-form-item>
 
             <el-form-item :label="`训练集比例：${(form.train_ratio * 100).toFixed(0)}% / 测试 ${((1 - form.train_ratio) * 100).toFixed(0)}%`">
@@ -449,11 +483,23 @@ const importanceOption = computed<EChartsOption>(() => {
 .feature-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  column-gap: 16px;
+  row-gap: 2px;
 }
 
-.feature-tag {
-  font-size: 12px;
+.feature-list :deep(.el-checkbox) {
+  margin-right: 0;
+  height: 26px;
+}
+
+.feature-discouraged :deep(.el-checkbox__label) {
+  color: var(--wq-text-secondary);
+}
+
+.feature-warn {
+  color: #e6a23c;
+  margin-left: 2px;
+  font-size: 11px;
 }
 
 .feature-fixed-hint {
