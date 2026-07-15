@@ -77,7 +77,7 @@ def test_align_training_samples_uses_lag_and_filters_bad_label():
     water_quality = pd.DataFrame(
         [
             {"timestamp": pd.Timestamp("2025-01-01 00:48:00"), "effluent_turbidity": 0.4},
-            # 该标签超出默认 3.0 NTU 上限，不能进入训练集
+            # 该标签超出默认 1.5 NTU 上限，不能进入训练集
             {"timestamp": pd.Timestamp("2025-01-01 00:49:00"), "effluent_turbidity": 5.0},
         ]
     )

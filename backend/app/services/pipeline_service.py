@@ -56,7 +56,7 @@ DEFAULT_RANGE_RULES: list[dict[str, Any]] = [
     {"field": "raw_temperature", "label": "水温（日级）", "unit": "℃", "min": 0.0, "max": 40.0, "enabled": True},
     {"field": "flow_rate", "label": "进水流量", "unit": "m³/h", "min": 100.0, "max": 3000.0, "enabled": True},
     {"field": "pac_pump_rate", "label": "加药泵流量", "unit": "dm³/min", "min": 0.0, "max": 10.0, "enabled": True},
-    {"field": "effluent_turbidity", "label": "出水浊度", "unit": "NTU", "min": 0.01, "max": 3.0, "enabled": True},
+    {"field": "effluent_turbidity", "label": "出水浊度", "unit": "NTU", "min": 0.07, "max": 1.5, "enabled": True},
 ]
 
 
