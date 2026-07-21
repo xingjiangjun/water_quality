@@ -45,6 +45,7 @@ export interface Metrics {
   mape: number
   within_tolerance_pct: number
   tolerance_ntu: number
+  folds?: number
 }
 
 export interface ExperimentData {
@@ -77,6 +78,8 @@ export interface Experiment {
   data: ExperimentData
   train_metrics: Metrics
   test_metrics: Metrics
+  cv_metrics: Metrics | null
+  deployed_on_full_data?: boolean
   feature_importance: Record<string, number> | null
   scatter?: ScatterPoint[]
   is_active?: boolean

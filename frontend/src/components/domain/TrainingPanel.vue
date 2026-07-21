@@ -373,17 +373,26 @@ const importanceOption = computed<EChartsOption>(() => {
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="测试 MAE" width="90" sortable :sort-by="(r:Experiment)=>r.test_metrics.mae">
-              <template #default="{ row }"><span class="metric-cell">{{ row.test_metrics.mae }}</span></template>
+            <el-table-column label="同分布（交叉验证）" align="center">
+              <el-table-column label="R²" width="76" align="center">
+                <template #default="{ row }">{{ row.cv_metrics ? row.cv_metrics.r2 : '—' }}</template>
+              </el-table-column>
+              <el-table-column label="达标率" width="80" align="center">
+                <template #default="{ row }">
+                  <span class="metric-cell">{{ row.cv_metrics ? row.cv_metrics.within_tolerance_pct + '%' : '—' }}</span>
+                </template>
+              </el-table-column>
             </el-table-column>
-            <el-table-column label="RMSE" width="80">
-              <template #default="{ row }">{{ row.test_metrics.rmse }}</template>
-            </el-table-column>
-            <el-table-column label="R²" width="80">
-              <template #default="{ row }">{{ row.test_metrics.r2 }}</template>
-            </el-table-column>
-            <el-table-column label="达标率" width="80">
-              <template #default="{ row }">{{ row.test_metrics.within_tolerance_pct }}%</template>
+            <el-table-column label="部署（时间外推）" align="center">
+              <el-table-column label="MAE" width="80" align="center" sortable :sort-by="(r:Experiment)=>r.test_metrics.mae">
+                <template #default="{ row }">{{ row.test_metrics.mae }}</template>
+              </el-table-column>
+              <el-table-column label="R²" width="76" align="center">
+                <template #default="{ row }">{{ row.test_metrics.r2 }}</template>
+              </el-table-column>
+              <el-table-column label="达标率" width="80" align="center">
+                <template #default="{ row }">{{ row.test_metrics.within_tolerance_pct }}%</template>
+              </el-table-column>
             </el-table-column>
             <el-table-column label="操作" width="170" fixed="right">
               <template #default="{ row }">
@@ -422,13 +431,38 @@ const importanceOption = computed<EChartsOption>(() => {
           </el-descriptions-item>
         </el-descriptions>
 
+        <div v-if="detail.cv_metrics" class="metric-caption">
+          同分布口径 · 按天分组 {{ detail.cv_metrics.folds }} 折交叉验证（衡量特征学习力，无相邻分钟偷看）
+        </div>
+        <div v-if="detail.cv_metrics" class="metric-row">
+          <div class="metric-box">
+            <div class="metric-label">MAE</div>
+            <div class="metric-num metric-value">{{ detail.cv_metrics.mae }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">RMSE</div>
+            <div class="metric-num metric-value">{{ detail.cv_metrics.rmse }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">R²</div>
+            <div class="metric-num metric-value">{{ detail.cv_metrics.r2 }}</div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">达标率(±{{ detail.cv_metrics.tolerance_ntu }})</div>
+            <div class="metric-num metric-value">{{ detail.cv_metrics.within_tolerance_pct }}%</div>
+          </div>
+        </div>
+
+        <div class="metric-caption">
+          部署口径 · 按时间前段训练/后段测试（反映真实外推能力，数据不足一年时偏保守）
+        </div>
         <div class="metric-row">
           <div class="metric-box">
-            <div class="metric-label">测试 MAE</div>
+            <div class="metric-label">MAE</div>
             <div class="metric-num metric-value">{{ detail.test_metrics.mae }}</div>
           </div>
           <div class="metric-box">
-            <div class="metric-label">测试 RMSE</div>
+            <div class="metric-label">RMSE</div>
             <div class="metric-num metric-value">{{ detail.test_metrics.rmse }}</div>
           </div>
           <div class="metric-box">
@@ -439,6 +473,9 @@ const importanceOption = computed<EChartsOption>(() => {
             <div class="metric-label">达标率(±{{ detail.test_metrics.tolerance_ntu }})</div>
             <div class="metric-num metric-value">{{ detail.test_metrics.within_tolerance_pct }}%</div>
           </div>
+        </div>
+        <div v-if="detail.deployed_on_full_data" class="metric-caption">
+          注：上线模型已用全部数据重训，上方两套指标均由未见其测试数据的模型评估。
         </div>
 
         <el-alert
@@ -556,6 +593,12 @@ const importanceOption = computed<EChartsOption>(() => {
   grid-template-columns: repeat(4, 1fr);
   gap: 12px;
   margin-bottom: 16px;
+}
+
+.metric-caption {
+  font-size: 12px;
+  color: var(--wq-text-secondary);
+  margin: 4px 0 8px;
 }
 
 .metric-box {

@@ -2,13 +2,55 @@
 
 一个实验固定记录 {数据集 + 时间范围 + 特征集 + 算法 + 超参 + 切分比例} →
 {训练/测试指标 + 特征重要度 + 预测散点 + 模型文件}，可复现、可横向对比。
+
+评估给两套口径，前端都会展示：
+- test_metrics：按时间切分的**部署口径**（前段训练、后段测试，反映真实外推能力）；
+- cv_metrics：按天分组的 K 折交叉验证的**同分布口径**（同一天的分钟不跨训练/测试，
+  避免相邻分钟互相“偷看”而虚高），反映特征本身的学习力。
+上线保存的模型用**全部数据**重训，让线上预测见过最新工况；两套指标均由未见其测试
+数据的模型评估，不受此影响。
 """
 
 from datetime import datetime
 from typing import Any
 
+import numpy as np
+from sklearn.model_selection import GroupKFold
+
 from app.ml import datasets, metrics, registry
 from app.ml.algorithms import get_algorithm
+
+# 同分布交叉验证的折数（按“天”分组，需数据天数 ≥ 该值才做）
+CV_FOLDS = 5
+# CV 抽样封顶：超过则均匀抽样至该行数再交叉验证，避免大数据 × 慢算法 × 多折把训练拖垮。
+# 仅影响 cv_metrics 这个诊断指标的估计精度，不影响上线模型（上线仍用全量重训）。
+CV_MAX_ROWS = 40000
+
+
+def _blocked_cv_metrics(algo, df, features, target_col, time_column, merged_params):
+    """按天分组的 K 折交叉验证（同分布口径）。
+
+    以“日期”为分组：同一天的分钟级样本要么全在训练、要么全在测试，杜绝相邻分钟
+    跨集偷看导致的虚高。各折 out-of-fold 预测汇总后统一算一次指标。
+    天数不足 CV_FOLDS 时返回 None（无法可靠交叉验证）。
+    """
+    days = df[time_column].dt.normalize()
+    if days.nunique() < CV_FOLDS:
+        return None
+    if len(df) > CV_MAX_ROWS:  # 均匀抽样封顶，控制交叉验证开销
+        df = df.sample(n=CV_MAX_ROWS, random_state=42).sort_values(time_column)
+        days = df[time_column].dt.normalize()
+    X, y = df[features], df[target_col]
+    groups = days.astype("int64").to_numpy()
+    oof_true: list[np.ndarray] = []
+    oof_pred: list[np.ndarray] = []
+    for train_idx, test_idx in GroupKFold(n_splits=CV_FOLDS).split(X, y, groups):
+        fold_model = algo.train(X.iloc[train_idx], y.iloc[train_idx], merged_params)
+        oof_pred.append(algo.predict(fold_model, X.iloc[test_idx]))
+        oof_true.append(y.iloc[test_idx].to_numpy())
+    result = metrics.evaluate(np.concatenate(oof_true), np.concatenate(oof_pred))
+    result["folds"] = CV_FOLDS
+    return result
 
 
 def run_training(
@@ -31,15 +73,23 @@ def run_training(
     merged_params = {spec.name: spec.default for spec in algo.param_specs}
     merged_params.update({k: v for k, v in (params or {}).items() if k in merged_params})
 
-    model = algo.train(split["X_train"], split["y_train"], merged_params)
-
-    train_pred = algo.predict(model, split["X_train"])
-    test_pred = algo.predict(model, split["X_test"])
+    # ① 部署口径：前段训练、后段测试的模型只用于评估（不上线）
+    eval_model = algo.train(split["X_train"], split["y_train"], merged_params)
+    train_pred = algo.predict(eval_model, split["X_train"])
+    test_pred = algo.predict(eval_model, split["X_test"])
     train_metrics = metrics.evaluate(split["y_train"].to_numpy(), train_pred)
     test_metrics = metrics.evaluate(split["y_test"].to_numpy(), test_pred)
+
+    # ② 同分布口径：按天分组的交叉验证（避免相邻分钟偷看）
+    cv_metrics = _blocked_cv_metrics(
+        algo, data["df"], features, datasets.TARGET_COLUMN, data["time_column"], merged_params
+    )
+
+    # ③ 上线模型：用全部数据重训，让线上预测见过最新工况；特征重要度也取自它
+    model = algo.train(data["df"][features], data["df"][datasets.TARGET_COLUMN], merged_params)
     importance = algo.feature_importance(model, features)
 
-    # 预测散点（实际 vs 预测，测试集），前端画图用；最多 500 点
+    # 预测散点（部署口径测试集：实际 vs 预测），前端画图用；最多 500 点
     scatter = [
         {"actual": round(float(a), 4), "predicted": round(float(p), 4)}
         for a, p in zip(split["y_test"].to_numpy()[:500], test_pred[:500])
@@ -70,6 +120,8 @@ def run_training(
         },
         "train_metrics": train_metrics,
         "test_metrics": test_metrics,
+        "cv_metrics": cv_metrics,  # 同分布交叉验证口径（天数不足时为 None）
+        "deployed_on_full_data": True,  # 上线模型已用全量数据重训
         "feature_importance": importance,
         "scatter": scatter,
         "target_task": cfg["target_task"],  # 表格→turbidity_prediction / 图像→floc_assessment
