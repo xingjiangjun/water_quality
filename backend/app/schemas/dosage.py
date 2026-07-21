@@ -39,6 +39,7 @@ class DosageRecommendationResponse(BaseModel):
     target_effluent_turbidity: float
     safety_margin: float
     risk_level: RiskLevel
+    dose_sensitive: bool = True  # 模型对投药量是否敏感；False 时推荐不可靠，仅供参考
     candidate_curve: list[CandidatePoint]
     model_name: str
     explanation_items: list[ExplanationItem]

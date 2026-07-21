@@ -11,6 +11,16 @@ import pandas as pd
 
 from app.ml.algorithms.base import ParamSpec
 
+# 出水浊度对投药量应“非增”：多加药不应被预测成更浑。对该决策杠杆特征施加单调约束，
+# 让 dose-response 物理合理、加药推荐的候选曲线单调、能求到真正的最小有效剂量。
+# （过量投加导致胶体再稳的“回升”较难从缺乏投药变化的数据中辨识，此处按非增简化。）
+MONOTONE_DECREASING_FEATURES = {"coagulant_dosage_kg_per_kt"}
+
+
+def _monotone_constraints(features: list[str]) -> list[int]:
+    """按特征顺序返回单调约束向量：-1 非增 / 0 无约束。"""
+    return [-1 if f in MONOTONE_DECREASING_FEATURES else 0 for f in features]
+
 
 class LightGBMAlgorithm:
     name = "lightgbm"
@@ -28,7 +38,10 @@ class LightGBMAlgorithm:
     def train(self, X: pd.DataFrame, y: pd.Series, params: dict[str, Any]) -> Any:
         from lightgbm import LGBMRegressor
 
-        model = LGBMRegressor(random_state=42, n_jobs=-1, verbose=-1, **params)
+        model = LGBMRegressor(
+            random_state=42, n_jobs=-1, verbose=-1,
+            monotone_constraints=_monotone_constraints(list(X.columns)), **params,
+        )
         model.fit(X, y)
         return model
 
@@ -54,7 +67,10 @@ class CatBoostAlgorithm:
     def train(self, X: pd.DataFrame, y: pd.Series, params: dict[str, Any]) -> Any:
         from catboost import CatBoostRegressor
 
-        model = CatBoostRegressor(random_seed=42, verbose=0, allow_writing_files=False, **params)
+        model = CatBoostRegressor(
+            random_seed=42, verbose=0, allow_writing_files=False,
+            monotone_constraints=_monotone_constraints(list(X.columns)), **params,
+        )
         model.fit(X, y)
         return model
 
@@ -80,7 +96,10 @@ class XGBoostAlgorithm:
     def train(self, X: pd.DataFrame, y: pd.Series, params: dict[str, Any]) -> Any:
         from xgboost import XGBRegressor
 
-        model = XGBRegressor(random_state=42, n_jobs=-1, **params)
+        model = XGBRegressor(
+            random_state=42, n_jobs=-1,
+            monotone_constraints=tuple(_monotone_constraints(list(X.columns))), **params,
+        )
         model.fit(X, y)
         return model
 

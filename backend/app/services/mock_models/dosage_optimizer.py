@@ -13,6 +13,15 @@ from app.schemas.dosage import CandidatePoint
 
 ADVISORY_MESSAGE = "推荐结果仅用于辅助决策，需结合现场工况和运行人员经验，不直接控制投药设备。"
 
+# 全剂量区间内预测出水浊度的变化幅度低于此值，视为模型“对投药量不敏感”
+DOSE_SENSITIVITY_MIN_NTU = 0.03
+INSENSITIVE_NOTE = (
+    "【重要】当前模型在整个剂量区间内预测出水浊度几乎不变，即对投药量不敏感——"
+    "多因历史数据投药量长期被控制得很稳、缺乏剂量对照，模型学不出“加药→出水”的响应。"
+    "此时推荐结果无法体现真实的剂量优化（会退化为区间下限或上限），仅供参考；"
+    "待积累到有投药量变化的数据后可显著改善。"
+)
+
 
 def _forward(raw_turbidity, raw_temperature, raw_ph, flow_rate, dose) -> float:
     trained = active_model.predict_turbidity({
@@ -65,29 +74,38 @@ def recommend_dosage(
             recommended_prediction = prediction
         dose += dosage_step
 
+    # 投药敏感性：整条候选曲线的预测极差；过小则模型对投药量不敏感，推荐不可靠
+    preds = [c.predicted_effluent_turbidity for c in candidate_curve]
+    dose_span = round(max(preds) - min(preds), 4) if preds else 0.0
+    dose_sensitive = dose_span >= DOSE_SENSITIVITY_MIN_NTU
+
     if recommended is None:
         recommended = round(max_dosage, 3)
         recommended_prediction = candidate_curve[-1].predicted_effluent_turbidity
+        message = ("在给定剂量范围内无法达到目标出水浊度，已返回最大剂量。"
+                   "建议复核目标值、扩大剂量范围或排查水质异常。")
         return {
             "recommended_dosage": recommended,
             "predicted_effluent_turbidity": recommended_prediction,
             "risk_level": "high",
+            "dose_sensitive": dose_sensitive,
             "candidate_curve": candidate_curve,
             "model_name": model_name,
             "explanation_items": _explain(raw_turbidity, raw_ph, raw_temperature, recommended,
                                           recommended_prediction, target_effluent_turbidity, safety_margin, False),
-            "message": "在给定剂量范围内无法达到目标出水浊度，已返回最大剂量。"
-                       "建议复核目标值、扩大剂量范围或排查水质异常。" + ADVISORY_MESSAGE,
+            "message": message + ("" if dose_sensitive else INSENSITIVE_NOTE) + ADVISORY_MESSAGE,
         }
 
     risk_level = "low" if recommended < max_dosage * 0.9 else "medium"
     return {
         "recommended_dosage": recommended,
         "predicted_effluent_turbidity": recommended_prediction,
-        "risk_level": risk_level,
+        # 对投药不敏感时不应给出“低风险”的乐观信号
+        "risk_level": risk_level if dose_sensitive else "medium",
+        "dose_sensitive": dose_sensitive,
         "candidate_curve": candidate_curve,
         "model_name": model_name,
         "explanation_items": _explain(raw_turbidity, raw_ph, raw_temperature, recommended,
                                       recommended_prediction, target_effluent_turbidity, safety_margin, True),
-        "message": ADVISORY_MESSAGE,
+        "message": ("" if dose_sensitive else INSENSITIVE_NOTE) + ADVISORY_MESSAGE,
     }

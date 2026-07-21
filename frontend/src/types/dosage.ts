@@ -33,6 +33,8 @@ export interface DosageRecommendationResponse {
   target_effluent_turbidity: number
   safety_margin: number
   risk_level: RiskLevel
+  /** 模型对投药量是否敏感；false 时推荐不可靠，仅供参考 */
+  dose_sensitive?: boolean
   candidate_curve: CandidatePoint[]
   model_name: string
   explanation_items: { feature: string; effect: string }[]

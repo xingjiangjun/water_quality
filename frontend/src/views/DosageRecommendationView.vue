@@ -218,6 +218,15 @@ function formatTime(value?: string) {
 
       <el-col :span="14">
         <div v-if="result" class="result-area">
+          <el-alert
+            v-if="result.dose_sensitive === false"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="当前模型对投药量不敏感，推荐仅供参考"
+            description="正向模型在整个剂量区间内预测出水浊度几乎不变——多因历史数据投药量变化过小、缺乏剂量对照，模型学不出“加药→出水”的响应，推荐会退化为区间下限或上限。待积累到有投药量变化的数据后可显著改善。"
+            class="insensitive-alert"
+          />
           <div class="recommend-banner glass-card is-static">
             <div class="recommend-main">
               <div class="recommend-label">推荐加药指标（建议值，需人工确认）</div>
