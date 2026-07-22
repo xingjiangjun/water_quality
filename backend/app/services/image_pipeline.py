@@ -52,11 +52,12 @@ def _load_effluent_lookup() -> dict:
     else:
         return {}
 
-    df = df.dropna(subset=["effluent_turbidity"])
-    df = df[df["effluent_turbidity"] > 0]
-    df["k"] = pd.to_datetime(df["timestamp"]).dt.floor("min")
+    # 与表格标签侧同一套清洗：有效值 + 区间(默认 0.07~1.5) + 卡值，
+    # 保证矾花模型与出水浊度模型的标签口径一致（此前仅做了去空 + >0）
+    cleaned, _stats = pipeline_service.clean_label_effluent(df[["timestamp", "effluent_turbidity"]])
+    cleaned["k"] = pd.to_datetime(cleaned["timestamp"]).dt.floor("min")
     # 同一分钟多条取均值
-    return df.groupby("k")["effluent_turbidity"].mean().to_dict()
+    return cleaned.groupby("k")["effluent_turbidity"].mean().to_dict()
 
 
 def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | None" = None) -> dict[str, Any]:
