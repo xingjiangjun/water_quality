@@ -23,8 +23,10 @@ _TABULAR_FEATURES: list[dict[str, Any]] = [
      "group": "recommended", "required": False, "reason": "影响混凝效率，决策时已知"},
     {"name": "raw_ph", "label": "原水 pH", "unit": "", "default": True,
      "group": "recommended", "required": False, "reason": "影响最佳混凝区间，决策时已知"},
-    {"name": "flow_rate", "label": "进水流量", "unit": "m³/h", "default": True,
-     "group": "recommended", "required": False, "reason": "决定停留时间与投药换算，决策时已知"},
+    {"name": "flow_rate", "label": "进水流量", "unit": "m³/h", "default": False,
+     "group": "discouraged", "required": False,
+     "reason": "与折算投药指标共线（指标=泵×浓度÷流量），一同入模会掩盖投药量的剂量响应、"
+               "使加药推荐退化为下限/上限；默认不选以保住投药杠杆（如需纯预测精度可手动勾选）"},
     {"name": "coagulant_dosage_kg_per_kt", "label": "折算投药指标", "unit": "kg/kt", "default": True,
      "group": "lever", "required": True, "reason": "推荐时被搜索的决策变量，正向模型必选"},
     {"name": "clarifier_turbidity", "label": "澄清池出水浊度", "unit": "NTU", "default": False,
