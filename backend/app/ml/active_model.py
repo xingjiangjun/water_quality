@@ -31,6 +31,18 @@ def _forecast_features() -> set[str]:
 
 FORECAST_FEATURES = _forecast_features()
 
+
+# 加药推荐可用的特征：即时水质投药 + 原水浊度历史（纯上游信息，运行时同样由
+# history_service 按采样时刻回填）。出水/澄清池/流量/投药量的历史一律不放进来——
+# 实测它们提升精度靠的是让模型绕开投药量，会让剂量搜索失去杠杆。
+def _dosage_features() -> set[str]:
+    from app.services.pipeline_service import history_feature_names
+
+    return PREDICTABLE_FEATURES | {n for n in history_feature_names() if n.startswith("rawt_")}
+
+
+DOSAGE_FEATURES = _dosage_features()
+
 # 矾花评估时可从图像提取的特征
 FLOC_FEATURES = {
     "floc_count", "floc_density", "coverage_ratio", "mean_area", "median_area",
@@ -43,7 +55,7 @@ MULTIMODAL_FEATURES = PREDICTABLE_FEATURES | FLOC_FEATURES
 
 TASK_FEATURES = {
     "turbidity_prediction": FORECAST_FEATURES,
-    "dosage_forward": PREDICTABLE_FEATURES,
+    "dosage_forward": DOSAGE_FEATURES,
     "floc_assessment": FLOC_FEATURES,
     "multimodal": MULTIMODAL_FEATURES,
 }

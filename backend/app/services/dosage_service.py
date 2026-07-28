@@ -6,6 +6,7 @@ from app.core.constants import EFFLUENT_LAG_MINUTES
 from app.core.units import kg_per_kt_to_pump_rate
 from app.ml import active_model, registry
 from app.schemas.dosage import DosageRecommendationRequest, DosageRecommendationResponse
+from app.services import history_service
 from app.services.mock_models import dosage_optimizer
 
 
@@ -18,6 +19,21 @@ def recommend_dosage(request: DosageRecommendationRequest) -> DosageRecommendati
             status_code=400,
             detail="尚未激活加药推荐正向模型：请在「模型训练」用「加药推荐正向训练集」训练并激活一个模型",
         )
+
+    # 模型若用到原水浊度历史趋势，按采样时刻回填；这些是投药上游信息，
+    # 剂量搜索过程中保持不变，只有投药量在变。
+    context: dict[str, float] = {}
+    extra = [f for f in exp["features"] if f not in active_model.PREDICTABLE_FEATURES]
+    if extra:
+        history = history_service.features_at(request.sample_time)
+        if history is None or any(history.get(f) is None for f in extra):
+            span = history_service.coverage()
+            hint = f"（现有历史数据覆盖 {span['start']} ~ {span['end']}）" if span else "（尚无历史数据）"
+            raise HTTPException(
+                status_code=400,
+                detail=f"该模型需要 {request.sample_time} 时刻的原水浊度历史趋势，但历史表中查不到{hint}",
+            )
+        context = {f: history[f] for f in extra}
 
     result = dosage_optimizer.recommend_dosage(
         raw_turbidity=request.raw_turbidity,
@@ -32,6 +48,7 @@ def recommend_dosage(request: DosageRecommendationRequest) -> DosageRecommendati
         model_name=exp["name"],
         # 训练时见过的投药区间，用于把搜索限制在有数据支撑的范围内
         trained_dose_range=(exp.get("feature_ranges") or {}).get("coagulant_dosage_kg_per_kt"),
+        context=context,
     )
     # 推荐指标（kg/kt）换算为当前水量下的加药泵流量，便于现场直接执行
     pump_rate = kg_per_kt_to_pump_rate(

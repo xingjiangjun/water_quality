@@ -15,7 +15,7 @@ import {
   fetchTrainingDatasets,
   runExperiment
 } from '@/api/training'
-import type { AlgorithmInfo, DatasetInfo, Experiment } from '@/types/training'
+import type { AlgorithmInfo, DatasetInfo, Experiment, FeatureCatalogItem } from '@/types/training'
 
 const algorithms = ref<AlgorithmInfo[]>([])
 const datasets = ref<DatasetInfo[]>([])
@@ -46,6 +46,51 @@ const defaultFeatureNames = computed(() =>
 
 function restoreDefaultFeatures() {
   form.features = [...defaultFeatureNames.value]
+}
+
+// 特征分组：历史特征动辄几十个，折叠起来避免淹没关键特征。
+// 顺序即展示顺序；collapsed 为该组的默认折叠状态。
+const GROUP_META: { key: string; title: string; collapsed: boolean }[] = [
+  { key: 'lever', title: '决策变量（剂量搜索对象）', collapsed: false },
+  { key: 'recommended', title: '建议输入', collapsed: false },
+  { key: 'history', title: '历史特征（t 时刻及之前的统计量）', collapsed: true },
+  { key: 'discouraged', title: '不建议输入 ⚠', collapsed: true }
+]
+
+interface FeatureGroup {
+  key: string
+  title: string
+  collapsed: boolean
+  items: FeatureCatalogItem[]
+}
+
+const featureGroups = computed<FeatureGroup[]>(() =>
+  GROUP_META.map((g) => ({ ...g, items: featureCatalog.value.filter((f) => f.group === g.key) })).filter(
+    (g) => g.items.length > 0
+  )
+)
+
+// 只记录被用户手动切换过的组，其余沿用各组的默认折叠状态
+const groupOverrides = ref<Record<string, boolean>>({})
+
+function isGroupOpen(g: FeatureGroup): boolean {
+  return groupOverrides.value[g.key] ?? !g.collapsed
+}
+
+function toggleGroup(key: string) {
+  const g = featureGroups.value.find((x) => x.key === key)
+  if (g) groupOverrides.value = { ...groupOverrides.value, [key]: !isGroupOpen(g) }
+}
+
+function selectedInGroup(g: FeatureGroup): number {
+  return g.items.filter((f) => form.features.includes(f.name)).length
+}
+
+function selectGroup(g: FeatureGroup, on: boolean) {
+  const names = g.items.filter((f) => !f.required).map((f) => f.name)
+  form.features = on
+    ? [...new Set([...form.features, ...names])]
+    : form.features.filter((n) => !names.includes(n))
 }
 
 onMounted(async () => {
@@ -290,22 +335,38 @@ const importanceOption = computed<EChartsOption>(() => {
                   恢复默认
                 </el-button>
               </template>
-              <el-checkbox-group v-model="form.features" class="feature-list">
-                <el-tooltip
-                  v-for="f in featureCatalog"
-                  :key="f.name"
-                  :content="f.required ? `${f.reason}（必选，自动包含）` : f.reason"
-                  placement="top"
-                >
-                  <el-checkbox
-                    :value="f.name"
-                    :disabled="f.required"
-                    :class="{ 'feature-discouraged': f.group === 'discouraged' }"
-                  >
-                    {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
-                    <span v-if="f.group === 'discouraged'" class="feature-warn">⚠</span>
-                  </el-checkbox>
-                </el-tooltip>
+              <el-checkbox-group v-model="form.features" class="feature-groups">
+                <!-- 按用途分组：历史特征往往有几十个，默认折叠，避免淹没关键特征 -->
+                <div v-for="g in featureGroups" :key="g.key" class="feature-group">
+                  <div class="feature-group-head">
+                    <el-button link size="small" @click="toggleGroup(g.key)">
+                      <span class="group-caret">{{ isGroupOpen(g) ? '▾' : '▸' }}</span>
+                      {{ g.title }}
+                      <span class="group-count">{{ selectedInGroup(g) }}/{{ g.items.length }}</span>
+                    </el-button>
+                    <span class="group-actions">
+                      <el-button link type="primary" size="small" @click="selectGroup(g, true)">全选</el-button>
+                      <el-button link size="small" @click="selectGroup(g, false)">清空</el-button>
+                    </span>
+                  </div>
+                  <div v-show="isGroupOpen(g)" class="feature-list">
+                    <el-tooltip
+                      v-for="f in g.items"
+                      :key="f.name"
+                      :content="f.required ? `${f.reason}（必选，自动包含）` : f.reason"
+                      placement="top"
+                    >
+                      <el-checkbox
+                        :value="f.name"
+                        :disabled="f.required"
+                        :class="{ 'feature-discouraged': f.group === 'discouraged' }"
+                      >
+                        {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
+                        <span v-if="f.group === 'discouraged'" class="feature-warn">⚠</span>
+                      </el-checkbox>
+                    </el-tooltip>
+                  </div>
+                </div>
               </el-checkbox-group>
               <div class="feature-fixed-hint">
                 带 ⚠ 的特征不建议用于正向模型（悬停查看原因）；折算投药指标为剂量搜索决策变量，必选。
@@ -520,6 +581,41 @@ const importanceOption = computed<EChartsOption>(() => {
   line-height: 1.6;
 }
 
+
+.feature-groups {
+  display: block;
+  width: 100%;
+}
+
+.feature-group + .feature-group {
+  margin-top: 6px;
+  border-top: 1px dashed var(--wq-border);
+  padding-top: 6px;
+}
+
+.feature-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  line-height: 22px;
+}
+
+.group-caret {
+  display: inline-block;
+  width: 12px;
+  color: var(--wq-text-secondary);
+}
+
+.group-count {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--wq-text-secondary);
+}
+
+.group-actions {
+  display: flex;
+  gap: 4px;
+}
 
 .feature-list {
   display: flex;

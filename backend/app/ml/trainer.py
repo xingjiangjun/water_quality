@@ -22,9 +22,11 @@ from app.ml.algorithms import BASELINE_NAMES, get_algorithm
 
 # 同分布交叉验证的折数（按“天”分组，需数据天数 ≥ 该值才做）
 CV_FOLDS = 5
-# CV 抽样封顶：超过则均匀抽样至该行数再交叉验证，避免大数据 × 慢算法 × 多折把训练拖垮。
-# 仅影响 cv_metrics 这个诊断指标的估计精度，不影响上线模型（上线仍用全量重训）。
+# 交叉验证抽样封顶。**只对慢算法生效**：树模型跑全量几十万行也就几十秒，
+# 抽样带来的指标随机波动（换个种子 R² 能差 ±0.1）反而让模型间无法比较；
+# 神经网络多折全量训练则会把训练拖到不可用，只能抽样，其指标带更大不确定性。
 CV_MAX_ROWS = 40000
+SLOW_ALGORITHMS = {"mlp", "tabnet", "ft_transformer"}
 
 
 def _blocked_cv_metrics(algo, df, features, target_col, time_column, merged_params, residual_base=None):
@@ -39,7 +41,8 @@ def _blocked_cv_metrics(algo, df, features, target_col, time_column, merged_para
     days = df[time_column].dt.normalize()
     if days.nunique() < CV_FOLDS:
         return None
-    if len(df) > CV_MAX_ROWS:  # 均匀抽样封顶，控制交叉验证开销
+    # 慢算法才抽样：抽样会引入 ±0.1 量级的指标波动，树模型没必要付这个代价
+    if algo.name in SLOW_ALGORITHMS and len(df) > CV_MAX_ROWS:
         df = df.sample(n=CV_MAX_ROWS, random_state=42).sort_values(time_column)
         days = df[time_column].dt.normalize()
     X, y = df[features], df[target_col]
@@ -152,6 +155,9 @@ def run_training(
         "train_metrics": train_metrics,
         "test_metrics": test_metrics,
         "cv_metrics": cv_metrics,  # 同分布交叉验证口径（天数不足时为 None）
+        # 交叉验证是否用了全部样本。抽样口径的 cv_metrics 带 ±0.1 量级随机波动，
+        # 与全量口径的数值不可直接比较——旧实验没有该字段，一律按抽样对待。
+        "cv_full_data": algorithm_name not in SLOW_ALGORITHMS,
         "deployed_on_full_data": True,  # 上线模型已用全量数据重训
         "feature_importance": importance,
         "feature_ranges": feature_ranges,  # 训练取值范围，用于识别外推

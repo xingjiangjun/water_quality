@@ -25,8 +25,14 @@ INSENSITIVE_NOTE = (
 )
 
 
-def _forward(raw_turbidity, raw_temperature, raw_ph, flow_rate, dose) -> float:
+def _forward(raw_turbidity, raw_temperature, raw_ph, flow_rate, dose, context=None) -> float:
+    """正向预测：给定工况与一个候选剂量，预测 t+48 min 出水浊度。
+
+    context 为额外的上游特征（如原水浊度历史趋势），由调用方按采样时刻回填；
+    剂量搜索时它保持不变，只有投药量在变，这样曲线反映的才是剂量本身的作用。
+    """
     trained = active_model.predict_dosage_forward({
+        **(context or {}),
         "raw_turbidity": raw_turbidity, "raw_temperature": raw_temperature, "raw_ph": raw_ph,
         "flow_rate": flow_rate, "coagulant_dosage_kg_per_kt": dose,
     })
@@ -63,6 +69,7 @@ def recommend_dosage(
     target_effluent_turbidity: float, min_dosage: float, max_dosage: float,
     dosage_step: float, safety_margin: float, model_name: str,
     trained_dose_range: dict[str, float] | None = None,
+    context: dict[str, float] | None = None,
 ) -> dict:
     # 域约束：把搜索区间收进模型训练见过的剂量范围（P5~P95）。
     # 历史上从未运行到的剂量属于外推，模型在那里的预测没有数据支撑，
@@ -86,7 +93,7 @@ def recommend_dosage(
 
     dose = min_dosage
     while dose <= max_dosage + 1e-9:
-        prediction = _forward(raw_turbidity, raw_temperature, raw_ph, flow_rate, dose)
+        prediction = _forward(raw_turbidity, raw_temperature, raw_ph, flow_rate, dose, context)
         candidate_curve.append(CandidatePoint(dosage=round(dose, 3), predicted_effluent_turbidity=prediction))
         if recommended is None and prediction <= target_effluent_turbidity - safety_margin:
             recommended = round(dose, 3)

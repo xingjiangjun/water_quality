@@ -38,6 +38,31 @@ _TABULAR_FEATURES: list[dict[str, Any]] = [
      "reason": "泵流量×浓度÷进水流量=折算投药指标；已选进水流量和投药指标后它不含新信息"},
 ]
 
+# 加药推荐可安全使用的历史特征：只取「原水浊度」的历史统计量。
+#
+# 实测过四种加法（按天分组交叉验证 + 剂量响应探针，投药量 P10→P90 的预测变化）：
+#   仅 4 个即时特征        R² -0.179  剂量响应 0.067 NTU
+#   + 原水浊度历史         R² +0.000  剂量响应 0.063 NTU  ← 精度提升且杠杆保住
+#   + 流量历史             R² +0.256  剂量响应 0.008 NTU  ← 杠杆塌了 8 倍
+#   + 投药量历史           R² +0.099  剂量响应 0.012 NTU  ← 杠杆塌了 5 倍
+#   + 出水浊度历史         R² +0.714  剂量响应 0.029 NTU  ← 精度全靠抄下游，杠杆减半
+# 结论：凡是能大幅提升精度的历史特征，都是靠让模型绕开投药量做到的。
+# 只有原水浊度历史是纯上游信息，既不编码操作员的调药反应，也不泄露答案。
+_DOSAGE_SAFE_HISTORY_PREFIX = "rawt_"
+
+
+def _dosage_history_features() -> list[dict[str, Any]]:
+    from app.services.pipeline_service import history_feature_names
+
+    return [
+        {"name": n, "label": f"原水浊度·{_HISTORY_STAT_LABELS[n.split('_')[1]].format(w=n.split('_')[2])}",
+         "unit": "", "default": True, "group": "history", "required": False,
+         "reason": "原水浊度的历史趋势，属投药上游信息：提升精度且不削弱剂量响应"}
+        for n in history_feature_names()
+        if n.startswith(_DOSAGE_SAFE_HISTORY_PREFIX)
+    ]
+
+
 # 图像训练集特征：矾花结构化特征，全部建议输入。
 _IMAGE_FEATURES: list[dict[str, Any]] = [
     {"name": n, "label": label, "unit": unit, "default": True, "group": "recommended", "required": False, "reason": reason}
@@ -138,9 +163,9 @@ DATASET_CONFIGS: dict[str, dict[str, Any]] = {
         "residual_base": "effluent_turbidity_t",
     },
     "train_tabular_forward": {
-        "title": "加药推荐正向训练集（水质 + 投药 → 出水浊度）",
+        "title": "加药推荐正向训练集（水质 + 投药 + 原水趋势 → 出水浊度）",
         "time_column": "sample_time",
-        "feature_catalog": _TABULAR_FEATURES,
+        "feature_catalog": _TABULAR_FEATURES + _dosage_history_features(),
         "target_task": "dosage_forward",
     },
     "train_image_forward": {
