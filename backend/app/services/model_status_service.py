@@ -5,12 +5,19 @@
 
 from typing import Any
 
-# 三个使用槽位（加药推荐与出水浊度共用同一个正向模型）
+# 四个使用槽位。出水浊度预测与加药推荐用两个独立模型：前者可用出水/澄清池浊度的
+# 历史（预测时确实已知），后者只能用投药量上游的特征，否则剂量搜索会失去杠杆。
 TASK_SLOTS = [
     {
         "task": "turbidity_prediction",
-        "title": "出水浊度预测 / 加药量推荐",
-        "uses": "驱动「出水浊度预测」页与「加药量推荐」页（正向模型 + 剂量搜索）",
+        "title": "出水浊度预测",
+        "uses": "驱动「出水浊度预测」页（即时水质 + 因果历史特征，残差建模）",
+        "dataset": "train_turbidity_forecast",
+    },
+    {
+        "task": "dosage_forward",
+        "title": "加药量推荐（正向模型）",
+        "uses": "驱动「加药量推荐」页的剂量搜索；只用投药量上游特征以保住投药杠杆",
         "dataset": "train_tabular_forward",
     },
     {

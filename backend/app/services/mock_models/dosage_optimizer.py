@@ -4,7 +4,9 @@
     预测出水浊度 <= 目标出水浊度 - 安全裕度
 的最低投药量（"安全且相对较低"的剂量）。全区间不可达则返回 max_dosage 并标记高风险。
 
-正向预测用激活的训练模型（与出水浊度预测页同一模型，结果一致）。
+正向预测用 dosage_forward 任务激活的模型。它与出水浊度预测页的模型是两个独立模型：
+预测页那个可以用出水/澄清池浊度的历史（预测时确实已知），但那类下游变量会让模型
+绕开投药量、使剂量搜索失效，所以推荐这边只用投药量上游的特征单独训练。
 """
 
 from app.ml import active_model
@@ -24,7 +26,7 @@ INSENSITIVE_NOTE = (
 
 
 def _forward(raw_turbidity, raw_temperature, raw_ph, flow_rate, dose) -> float:
-    trained = active_model.predict_turbidity({
+    trained = active_model.predict_dosage_forward({
         "raw_turbidity": raw_turbidity, "raw_temperature": raw_temperature, "raw_ph": raw_ph,
         "flow_rate": flow_rate, "coagulant_dosage_kg_per_kt": dose,
     })
@@ -60,7 +62,24 @@ def recommend_dosage(
     raw_turbidity: float, raw_temperature: float, raw_ph: float, flow_rate: float,
     target_effluent_turbidity: float, min_dosage: float, max_dosage: float,
     dosage_step: float, safety_margin: float, model_name: str,
+    trained_dose_range: dict[str, float] | None = None,
 ) -> dict:
+    # 域约束：把搜索区间收进模型训练见过的剂量范围（P5~P95）。
+    # 历史上从未运行到的剂量属于外推，模型在那里的预测没有数据支撑，
+    # 直接推荐会给出看似省药、实则无依据的结果。
+    domain_note = ""
+    if trained_dose_range:
+        lo, hi = trained_dose_range["p5"], trained_dose_range["p95"]
+        clipped_min, clipped_max = max(min_dosage, lo), min(max_dosage, hi)
+        if clipped_max > clipped_min:
+            if clipped_min > min_dosage or clipped_max < max_dosage:
+                domain_note = (
+                    f"【搜索范围已收窄】模型训练数据的投药指标集中在 {lo:.1f}~{hi:.1f} kg/kt，"
+                    f"超出该区间属于外推、预测无数据支撑，因此实际搜索范围为 "
+                    f"{clipped_min:.1f}~{clipped_max:.1f} kg/kt。"
+                )
+            min_dosage, max_dosage = clipped_min, clipped_max
+
     candidate_curve: list[CandidatePoint] = []
     recommended: float | None = None
     recommended_prediction: float | None = None
@@ -93,7 +112,7 @@ def recommend_dosage(
             "model_name": model_name,
             "explanation_items": _explain(raw_turbidity, raw_ph, raw_temperature, recommended,
                                           recommended_prediction, target_effluent_turbidity, safety_margin, False),
-            "message": message + ("" if dose_sensitive else INSENSITIVE_NOTE) + ADVISORY_MESSAGE,
+            "message": domain_note + message + ("" if dose_sensitive else INSENSITIVE_NOTE) + ADVISORY_MESSAGE,
         }
 
     risk_level = "low" if recommended < max_dosage * 0.9 else "medium"
@@ -107,5 +126,5 @@ def recommend_dosage(
         "model_name": model_name,
         "explanation_items": _explain(raw_turbidity, raw_ph, raw_temperature, recommended,
                                       recommended_prediction, target_effluent_turbidity, safety_margin, True),
-        "message": ("" if dose_sensitive else INSENSITIVE_NOTE) + ADVISORY_MESSAGE,
+        "message": domain_note + ("" if dose_sensitive else INSENSITIVE_NOTE) + ADVISORY_MESSAGE,
     }

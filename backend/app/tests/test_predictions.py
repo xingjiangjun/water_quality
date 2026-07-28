@@ -8,7 +8,11 @@ from app.main import app
 
 client = TestClient(app)
 
-DEFAULT_FEATURES = ["raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"]
+# 出水浊度预测模型的特征：即时水质 + 残差基准（当前出水浊度）
+FORECAST_FEATURES = [
+    "raw_turbidity", "raw_temperature", "raw_ph", "flow_rate",
+    "coagulant_dosage_kg_per_kt", "effluent_turbidity_t",
+]
 PAYLOAD = {
     "sample_time": "2026-01-01T01:00:00",
     "raw_turbidity": 6.5,
@@ -17,6 +21,18 @@ PAYLOAD = {
     "flow_rate": 1626.0,
     "coagulant_dosage_kg_per_kt": 42.0,
 }
+
+
+def _sample_time_with_history() -> str:
+    """取一个历史特征齐全的时刻，供需要历史回填的预测使用。"""
+    import pandas as pd
+
+    df = pd.read_csv(
+        "storage/processed/train_tabular_forward.csv",
+        usecols=["sample_time", "effluent_turbidity_t"],
+        parse_dates=["sample_time"],
+    ).dropna()
+    return df["sample_time"].iloc[len(df) // 2].isoformat()
 
 
 @pytest.fixture(autouse=True)
@@ -38,9 +54,11 @@ def _has_dataset() -> bool:
 
 
 def _activate_tabular() -> str:
+    """训练并激活一个出水浊度预测模型（残差建模，用历史特征）。"""
     eid = client.post(
         "/api/v1/training/experiments",
-        json={"name": "测试模型", "algorithm": "lightgbm", "features": DEFAULT_FEATURES},
+        json={"name": "测试模型", "algorithm": "lightgbm",
+              "dataset_name": "train_turbidity_forecast", "features": FORECAST_FEATURES},
     ).json()["experiment_id"]
     client.post(f"/api/v1/training/experiments/{eid}/activate")
     return eid
@@ -61,7 +79,9 @@ def test_invalid_ph_rejected():
 @pytest.mark.skipif(not _has_dataset(), reason="需要 train_tabular_forward.csv")
 def test_predict_with_active_model():
     _activate_tabular()
-    response = client.post("/api/v1/predictions/effluent-turbidity", json=PAYLOAD)
+    # 该模型用到历史特征，采样时刻须落在历史数据覆盖范围内
+    payload = {**PAYLOAD, "sample_time": _sample_time_with_history()}
+    response = client.post("/api/v1/predictions/effluent-turbidity", json=payload)
     assert response.status_code == 200
     body = response.json()
     sample_time = datetime.fromisoformat(body["sample_time"])

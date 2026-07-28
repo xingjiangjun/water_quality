@@ -62,24 +62,26 @@ def test_train_activate_predict_deactivate_cycle():
     assert exp["test_metrics"]["mae"] >= 0
     assert exp["data"]["train_rows"] > exp["data"]["test_rows"]
 
-    try:
-        # 激活后预测页改用训练模型
-        assert client.post(f"/api/v1/training/experiments/{eid}/activate").status_code == 200
-        pred = client.post(
-            "/api/v1/predictions/effluent-turbidity",
-            json={"sample_time": "2026-01-01T01:00:00", "raw_turbidity": 6.5, "raw_temperature": 27,
-                  "raw_ph": 7.9, "flow_rate": 1626, "coagulant_dosage_kg_per_kt": 42},
-        ).json()
-        assert pred["model_name"] == "测试LGBM"
+    # 该数据集的模型服务于加药推荐，而非出水浊度预测页
+    assert exp["target_task"] == "dosage_forward"
 
-        # 取消激活后预测返回 400（不再有 mock 兜底）
-        client.post("/api/v1/training/deactivate")
-        resp = client.post(
-            "/api/v1/predictions/effluent-turbidity",
-            json={"sample_time": "2026-01-01T01:00:00", "raw_turbidity": 6.5, "raw_temperature": 27,
-                  "raw_ph": 7.9, "flow_rate": 1626, "coagulant_dosage_kg_per_kt": 42},
-        )
-        assert resp.status_code == 400
+    dosage_payload = {
+        "sample_time": "2026-01-01T01:00:00", "raw_turbidity": 6.5, "raw_temperature": 27,
+        "raw_ph": 7.9, "flow_rate": 1626, "target_effluent_turbidity": 0.5,
+    }
+    try:
+        # 激活后加药推荐改用训练模型
+        activate = client.post(f"/api/v1/training/experiments/{eid}/activate")
+        assert activate.status_code == 200
+        assert activate.json()["task"] == "dosage_forward"
+        rec = client.post("/api/v1/dosage/recommendation", json=dosage_payload).json()
+        assert rec["model_name"] == "测试LGBM"
+        assert dosage_payload["raw_turbidity"] > 0  # 保证 payload 合法
+        assert 5 <= rec["recommended_dosage"] <= 60
+
+        # 取消激活后加药推荐返回 400（不再有 mock 兜底）
+        client.post("/api/v1/training/deactivate", params={"task": "dosage_forward"})
+        assert client.post("/api/v1/dosage/recommendation", json=dosage_payload).status_code == 400
     finally:
         client.delete(f"/api/v1/training/experiments/{eid}")
 

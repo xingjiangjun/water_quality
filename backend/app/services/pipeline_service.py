@@ -537,6 +537,74 @@ TRAIN_COLUMNS = [
 ]
 
 
+# ---------- 历史特征 ----------
+#
+# 严格因果：所有窗口的右端为 t（含 t 本身），绝不触碰 t 之后的数据。
+# 在补齐的分钟栅格上计算，因此 shift(n) 恰好是 n 分钟前，缺分钟处为空而不会
+# 把更早的读数误当成近邻。
+#
+# 这批特征只服务「出水浊度预测」——它们包含出水/澄清池浊度自身的历史，
+# 属于投药的下游结果，绝不能进「加药推荐正向模型」，否则模型会绕开投药量。
+
+HISTORY_WINDOWS = (15, 30, 60, 120, 180)
+# 前缀 → 源列。前缀用于拼出特征名，如 eff_mean_30
+HISTORY_SOURCES: dict[str, str] = {
+    "eff": "effluent_turbidity",
+    "clar": "clarifier_turbidity",
+    "rawt": "raw_turbidity",
+    "dose": "coagulant_dosage_kg_per_kt",
+    "flow": "flow_rate",
+}
+# 浊度类源列的非正值视为仪表异常，计算历史前先置空，避免污染均值/波动率
+_HISTORY_POSITIVE_ONLY = {"effluent_turbidity", "clarifier_turbidity", "raw_turbidity"}
+
+
+def history_feature_names() -> list[str]:
+    """历史特征列名（与 build_history_features 的输出严格一致）。"""
+    names = ["effluent_turbidity_t"]
+    for prefix in HISTORY_SOURCES:
+        for w in HISTORY_WINDOWS:
+            names.append(f"{prefix}_mean_{w}")
+            names.append(f"{prefix}_delta_{w}")
+        names.append(f"{prefix}_std_30")
+        names.append(f"{prefix}_std_120")
+        names.append(f"{prefix}_slope_60")
+    names.append("hour_of_day")
+    return names
+
+
+def build_history_features(merged: pd.DataFrame) -> pd.DataFrame:
+    """在分钟栅格上生成 t 时刻可见的历史特征，索引为 timestamp。
+
+    对每个源列给出：各窗口均值、各窗口变化量（当前值 − w 分钟前的值）、
+    30/120 分钟波动率、60 分钟斜率。出水浊度当前值单列，是残差建模的基准。
+    """
+    grid = (
+        merged[["timestamp", *HISTORY_SOURCES.values()]]
+        .drop_duplicates(subset="timestamp")
+        .sort_values("timestamp")
+        .set_index("timestamp")
+        .asfreq("min")  # 补齐缺失分钟为空值，保证 shift(n) 就是 n 分钟
+    )
+    out = pd.DataFrame(index=grid.index)
+    out["effluent_turbidity_t"] = grid["effluent_turbidity"]
+
+    for prefix, column in HISTORY_SOURCES.items():
+        series = grid[column]
+        if column in _HISTORY_POSITIVE_ONLY:
+            series = series.where(series > 0)
+        for w in HISTORY_WINDOWS:
+            out[f"{prefix}_mean_{w}"] = series.rolling(w, min_periods=5).mean()
+            out[f"{prefix}_delta_{w}"] = series - series.shift(w)
+        out[f"{prefix}_std_30"] = series.rolling(30, min_periods=5).std()
+        out[f"{prefix}_std_120"] = series.rolling(120, min_periods=10).std()
+        out[f"{prefix}_slope_60"] = (series - series.shift(60)) / 60.0
+
+    # 时段：进出水规律有明显日周期（用药班次、用水高峰）
+    out["hour_of_day"] = out.index.hour.astype(float)
+    return out[history_feature_names()]
+
+
 def align_training_samples(
     cleaned: pd.DataFrame,
     water_quality: pd.DataFrame,
@@ -846,6 +914,17 @@ def run_pipeline(
         f"剩余有效标签 {label_stats['valid_labels']} 个",
     )
     step("滞后对齐", f"t + {lag_minutes} min 标签对齐，训练样本 {len(train)} 行")
+
+    # 历史特征：在未清洗的分钟栅格上算（历史要反映仪表实际读数），再按 t 挂到训练样本上。
+    # 仅供「出水浊度预测」使用，加药推荐正向模型不会选到这些列。
+    history = build_history_features(merged)
+    train = train.join(history, on="sample_time")
+    step(
+        "历史特征",
+        f"生成 {len(history_feature_names())} 个因果历史特征"
+        f"（窗口 {'/'.join(str(w) for w in HISTORY_WINDOWS)} min，右端含 t）；"
+        f"当前出水浊度可用率 {train['effluent_turbidity_t'].notna().mean():.1%}",
+    )
 
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     merged_path = PROCESSED_DIR / "merged_sensor.csv"

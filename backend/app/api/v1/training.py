@@ -58,9 +58,7 @@ def create_experiment(request: TrainRequest) -> dict:
 def list_experiments() -> dict:
     """实验列表（不含散点数据），按各自任务标注是否激活。"""
     active_by_task = {
-        "turbidity_prediction": active_model.get_active_experiment_id("turbidity_prediction"),
-        "floc_assessment": active_model.get_active_experiment_id("floc_assessment"),
-        "multimodal": active_model.get_active_experiment_id("multimodal"),
+        task: active_model.get_active_experiment_id(task) for task in active_model.TASK_FEATURES
     }
     experiments = [
         {k: v for k, v in exp.items() if k != "scatter"}

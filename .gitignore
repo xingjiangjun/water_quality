@@ -28,3 +28,6 @@ frontend/dist/
 # 编辑器
 .vscode/
 .idea/
+
+# TypeScript 增量编译缓存
+*.tsbuildinfo

@@ -1,8 +1,11 @@
 """激活模型管理（按任务）：决定预测/评估服务用 mock 还是训练好的实验。
 
-两类任务各自维护激活的实验：
-- turbidity_prediction：出水浊度预测/加药推荐，特征须为预测时可提供的水质+投药
+各任务各自维护激活的实验：
+- turbidity_prediction：出水浊度预测页，可用即时水质 + 下游浊度 + 因果历史特征
+- dosage_forward：加药推荐的正向模型，只能用投药量上游的特征，且必须含投药量，
+  否则剂量搜索没有杠杆（这是它与 turbidity_prediction 分家的唯一原因）
 - floc_assessment：矾花图像评估，特征为从图像提取的矾花结构化特征
+- multimodal：水质投药 + 矾花特征联合评估
 """
 
 import json
@@ -13,10 +16,20 @@ from app.ml import registry
 
 ACTIVE_PATH = Path(__file__).resolve().parents[2] / "storage" / "models" / "active.json"
 
-# 出水浊度预测时可获得的特征（投药泵流量已折算为 kg/kt）
+# 加药推荐正向模型可用的特征（投药泵流量已折算为 kg/kt）
 PREDICTABLE_FEATURES = {
     "raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt",
 }
+
+# 出水浊度预测时可获得的特征：即时水质 + 澄清池实测 + 历史统计量。
+# 历史特征由 history_service 依据 sample_time 从分钟级历史表回填，运行时确实可得。
+def _forecast_features() -> set[str]:
+    from app.services.pipeline_service import history_feature_names
+
+    return PREDICTABLE_FEATURES | {"clarifier_turbidity"} | set(history_feature_names())
+
+
+FORECAST_FEATURES = _forecast_features()
 
 # 矾花评估时可从图像提取的特征
 FLOC_FEATURES = {
@@ -29,7 +42,8 @@ FLOC_FEATURES = {
 MULTIMODAL_FEATURES = PREDICTABLE_FEATURES | FLOC_FEATURES
 
 TASK_FEATURES = {
-    "turbidity_prediction": PREDICTABLE_FEATURES,
+    "turbidity_prediction": FORECAST_FEATURES,
+    "dosage_forward": PREDICTABLE_FEATURES,
     "floc_assessment": FLOC_FEATURES,
     "multimodal": MULTIMODAL_FEATURES,
 }
@@ -71,8 +85,8 @@ def set_active(experiment_id: str) -> str:
         raise ValueError(
             "该实验使用了运行时无法获得的特征：" + "、".join(blocking) + "，无法激活上线（仍可用于离线对比）"
         )
-    # 出水浊度模型额外要求含投药量，否则剂量搜索失灵
-    if task == "turbidity_prediction" and "coagulant_dosage_kg_per_kt" not in experiment["features"]:
+    # 加药推荐的正向模型额外要求含投药量，否则剂量搜索没有可调的杠杆
+    if task == "dosage_forward" and "coagulant_dosage_kg_per_kt" not in experiment["features"]:
         raise ValueError("该实验未包含「折算投药指标」特征，无法用于加药推荐，不能激活上线")
     state = _load()
     state[task] = experiment_id
@@ -116,7 +130,15 @@ def _predict(feature_values: dict[str, float], task: str) -> dict[str, Any] | No
     algo = get_algorithm(experiment["algorithm"])
     features = experiment["features"]
     row = pd.DataFrame([{f: feature_values.get(f) for f in features}])
-    prediction = max(0.01, float(algo.predict(model, row)[0]))
+    raw = float(algo.predict(model, row)[0])
+    # 残差模型输出的是相对基准值的变化量，需加回基准才是绝对浊度
+    residual_base = experiment.get("residual_base")
+    if residual_base:
+        base = feature_values.get(residual_base)
+        if base is None:
+            return None  # 拿不到基准值就不给结果，避免把变化量当成浊度返回
+        raw += float(base)
+    prediction = max(0.01, raw)
     return {
         "prediction": round(prediction, 3),
         "rmse": experiment["test_metrics"]["rmse"],
@@ -128,6 +150,11 @@ def _predict(feature_values: dict[str, float], task: str) -> dict[str, Any] | No
 
 def predict_turbidity(feature_values: dict[str, float]) -> dict[str, Any] | None:
     return _predict(feature_values, "turbidity_prediction")
+
+
+def predict_dosage_forward(feature_values: dict[str, float]) -> dict[str, Any] | None:
+    """加药推荐的正向模型：只吃投药量上游特征，保证剂量搜索有真实响应。"""
+    return _predict(feature_values, "dosage_forward")
 
 
 def predict_turbidity_batch(
@@ -161,6 +188,12 @@ def predict_turbidity_batch(
     features = experiment["features"]
     frame = pd.DataFrame([{f: r.get(f) for f in features} for r in rows])
     preds = algo.predict(model, frame)
+    residual_base = experiment.get("residual_base")
+    if residual_base:  # 残差模型：加回基准值还原成绝对浊度
+        bases = [r.get(residual_base) for r in rows]
+        if any(b is None for b in bases):
+            return None, None
+        preds = [p + float(b) for p, b in zip(preds, bases)]
     values = [round(max(0.01, float(p)), 3) for p in preds]
     info = {"model_name": experiment["name"], "experiment_id": experiment_id}
     return values, info

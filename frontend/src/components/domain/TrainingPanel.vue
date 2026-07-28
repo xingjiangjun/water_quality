@@ -125,25 +125,28 @@ async function showDetail(exp: Experiment) {
   detailVisible.value = true
 }
 
+/** 任务名 → 它驱动的页面。出水浊度预测与加药推荐是两个独立模型，各自激活。 */
+const TASK_LABELS: Record<string, string> = {
+  turbidity_prediction: '出水浊度预测',
+  dosage_forward: '加药量推荐',
+  floc_assessment: '矾花图像评估',
+  multimodal: '多模态预测'
+}
+
 async function activate(exp: Experiment) {
   try {
-    await activateExperiment(exp.experiment_id)
-    const where =
-      exp.dataset_name === 'train_image_forward'
-        ? '矾花图像评估'
-        : exp.dataset_name === 'train_multimodal'
-          ? '多模态预测'
-          : '出水浊度预测/加药推荐'
-    ElMessage.success(`已将「${exp.name}」设为${where}的当前模型`)
+    const { task } = await activateExperiment(exp.experiment_id)
+    ElMessage.success(`已将「${exp.name}」设为${TASK_LABELS[task] ?? task}的当前模型`)
     await refreshExperiments()
   } catch {
     // 错误已由 http 拦截器统一提示（含特征不可用提示）
   }
 }
 
-async function deactivate() {
-  await deactivateModel()
-  ElMessage.success('已恢复使用内置 mock 模型')
+/** 取消某实验的激活。取消后该页面不再有可用模型（无 mock 兜底），会提示先训练并激活。 */
+async function deactivate(exp: Experiment) {
+  await deactivateModel(exp.target_task)
+  ElMessage.success(`已取消「${exp.name}」的激活，${TASK_LABELS[exp.target_task] ?? exp.target_task}暂无可用模型`)
   await refreshExperiments()
 }
 
@@ -348,7 +351,7 @@ const importanceOption = computed<EChartsOption>(() => {
         <div class="glass-card is-static section-card">
           <div class="list-head">
             <h3 class="card-title list-title">实验对比（按测试 MAE 升序）</h3>
-            <el-button v-if="activeId" size="small" @click="deactivate">恢复内置 mock 模型</el-button>
+
           </div>
           <el-alert
             type="info"
@@ -406,6 +409,7 @@ const importanceOption = computed<EChartsOption>(() => {
                 >
                   激活
                 </el-button>
+                <el-button v-else size="small" @click="deactivate(row)">取消激活</el-button>
                 <el-button size="small" type="danger" link :icon="Delete" @click="remove(row)" />
               </template>
             </el-table-column>

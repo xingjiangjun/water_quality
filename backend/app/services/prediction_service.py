@@ -3,9 +3,10 @@ from datetime import timedelta
 from fastapi import HTTPException
 
 from app.core.constants import EFFLUENT_LAG_MINUTES
-from app.ml import active_model
+from app.ml import active_model, registry
 from app.schemas.common import ExplanationItem
 from app.schemas.prediction import TurbidityPredictionRequest, TurbidityPredictionResponse
+from app.services import history_service
 from app.services.mock_models import turbidity_model
 
 
@@ -19,12 +20,37 @@ def predict_effluent_turbidity(request: TurbidityPredictionRequest) -> Turbidity
         "coagulant_dosage_kg_per_kt": dosage_kg_per_kt,
     }
 
-    trained = active_model.predict_turbidity(feature_values)
-    if trained is None:
+    active_id = active_model.get_active_experiment_id("turbidity_prediction")
+    exp = registry.get_experiment(active_id) if active_id else None
+    if exp is None:
         raise HTTPException(
             status_code=400,
-            detail="尚未激活出水浊度模型：请先在「模型训练」用表格训练集训练并激活一个模型",
+            detail="尚未激活出水浊度模型：请先在「模型训练」用「出水浊度预测训练集」训练并激活一个模型",
         )
+
+    # 模型若用到历史特征（当前出水浊度、各窗口统计量），按采样时刻从历史表回填。
+    # 真实部署时这些值来自实时数据库；原型阶段取自清洗产出的分钟级合并表。
+    needed = history_service.required_features(exp["features"])
+    if needed:
+        history = history_service.features_at(request.sample_time)
+        if history is None:
+            span = history_service.coverage()
+            hint = f"（现有历史数据覆盖 {span['start']} ~ {span['end']}）" if span else "（尚无历史数据，请先运行数据清洗）"
+            raise HTTPException(
+                status_code=400,
+                detail=f"该模型需要 {request.sample_time} 时刻的历史数据，但历史表中没有该时刻的记录{hint}",
+            )
+        missing = [f for f in needed if history.get(f) is None]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"该时刻的历史数据不完整，缺少 {len(missing)} 个特征（如 {missing[0]}），无法预测",
+            )
+        feature_values.update({f: history[f] for f in needed})
+
+    trained = active_model.predict_turbidity(feature_values)
+    if trained is None:
+        raise HTTPException(status_code=400, detail="激活的出水浊度模型加载失败，请重新激活")
 
     result = _build_result(trained, request, dosage_kg_per_kt)
     return TurbidityPredictionResponse(

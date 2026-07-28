@@ -18,7 +18,7 @@ import numpy as np
 from sklearn.model_selection import GroupKFold
 
 from app.ml import datasets, metrics, registry
-from app.ml.algorithms import get_algorithm
+from app.ml.algorithms import BASELINE_NAMES, get_algorithm
 
 # 同分布交叉验证的折数（按“天”分组，需数据天数 ≥ 该值才做）
 CV_FOLDS = 5
@@ -27,12 +27,14 @@ CV_FOLDS = 5
 CV_MAX_ROWS = 40000
 
 
-def _blocked_cv_metrics(algo, df, features, target_col, time_column, merged_params):
+def _blocked_cv_metrics(algo, df, features, target_col, time_column, merged_params, residual_base=None):
     """按天分组的 K 折交叉验证（同分布口径）。
 
     以“日期”为分组：同一天的分钟级样本要么全在训练、要么全在测试，杜绝相邻分钟
     跨集偷看导致的虚高。各折 out-of-fold 预测汇总后统一算一次指标。
     天数不足 CV_FOLDS 时返回 None（无法可靠交叉验证）。
+
+    残差建模时各折在残差尺度上训练，预测后加回基准值，指标始终在原始浊度尺度上算。
     """
     days = df[time_column].dt.normalize()
     if days.nunique() < CV_FOLDS:
@@ -41,12 +43,17 @@ def _blocked_cv_metrics(algo, df, features, target_col, time_column, merged_para
         df = df.sample(n=CV_MAX_ROWS, random_state=42).sort_values(time_column)
         days = df[time_column].dt.normalize()
     X, y = df[features], df[target_col]
+    base = df[residual_base] if residual_base else None
+    fit_target = y - base if residual_base else y
     groups = days.astype("int64").to_numpy()
     oof_true: list[np.ndarray] = []
     oof_pred: list[np.ndarray] = []
     for train_idx, test_idx in GroupKFold(n_splits=CV_FOLDS).split(X, y, groups):
-        fold_model = algo.train(X.iloc[train_idx], y.iloc[train_idx], merged_params)
-        oof_pred.append(algo.predict(fold_model, X.iloc[test_idx]))
+        fold_model = algo.train(X.iloc[train_idx], fit_target.iloc[train_idx], merged_params)
+        pred = algo.predict(fold_model, X.iloc[test_idx])
+        if residual_base:
+            pred = pred + base.iloc[test_idx].to_numpy()
+        oof_pred.append(pred)
         oof_true.append(y.iloc[test_idx].to_numpy())
     result = metrics.evaluate(np.concatenate(oof_true), np.concatenate(oof_pred))
     result["folds"] = CV_FOLDS
@@ -67,27 +74,51 @@ def run_training(
     cfg = datasets.get_config(dataset_name)
 
     data = datasets.load_dataset(dataset_name, features, start_time, end_time)
-    split = datasets.time_split(data["df"], features, train_ratio, data["time_column"])
+    residual_base = data["residual_base"]
+    split = datasets.time_split(data["df"], features, train_ratio, data["time_column"], residual_base)
 
     # 合并默认超参与用户覆盖值
     merged_params = {spec.name: spec.default for spec in algo.param_specs}
     merged_params.update({k: v for k, v in (params or {}).items() if k in merged_params})
 
+    # 残差建模：目标改为「标签 − 基准值」，预测后加回基准值。
+    # 出水浊度在 48 min 尺度上变化很小，直接学绝对值等于让模型重复抄基准；
+    # 改学变化量后，模型的全部容量都用在真正需要预测的那部分上。
+    def fit_target(y, base):
+        return y - base if residual_base else y
+
+    def restore(pred, base):
+        return pred + base.to_numpy() if residual_base else pred
+
     # ① 部署口径：前段训练、后段测试的模型只用于评估（不上线）
-    eval_model = algo.train(split["X_train"], split["y_train"], merged_params)
-    train_pred = algo.predict(eval_model, split["X_train"])
-    test_pred = algo.predict(eval_model, split["X_test"])
+    eval_model = algo.train(split["X_train"], fit_target(split["y_train"], split["base_train"]), merged_params)
+    train_pred = restore(algo.predict(eval_model, split["X_train"]), split["base_train"])
+    test_pred = restore(algo.predict(eval_model, split["X_test"]), split["base_test"])
     train_metrics = metrics.evaluate(split["y_train"].to_numpy(), train_pred)
     test_metrics = metrics.evaluate(split["y_test"].to_numpy(), test_pred)
 
     # ② 同分布口径：按天分组的交叉验证（避免相邻分钟偷看）
     cv_metrics = _blocked_cv_metrics(
-        algo, data["df"], features, datasets.TARGET_COLUMN, data["time_column"], merged_params
+        algo, data["df"], features, datasets.TARGET_COLUMN, data["time_column"], merged_params, residual_base
     )
 
     # ③ 上线模型：用全部数据重训，让线上预测见过最新工况；特征重要度也取自它
-    model = algo.train(data["df"][features], data["df"][datasets.TARGET_COLUMN], merged_params)
+    full_df = data["df"]
+    full_base = full_df[residual_base] if residual_base else None
+    model = algo.train(full_df[features], fit_target(full_df[datasets.TARGET_COLUMN], full_base), merged_params)
     importance = algo.feature_importance(model, features)
+
+    # 各特征的训练取值范围（P5~P95）。模型在此区间外属于外推，没有数据支撑，
+    # 加药推荐据此把剂量搜索限制在有证据的区间内，避免推出历史上从未运行过的剂量。
+    feature_ranges = {
+        f: {
+            "p5": round(float(full_df[f].quantile(0.05)), 4),
+            "p95": round(float(full_df[f].quantile(0.95)), 4),
+            "min": round(float(full_df[f].min()), 4),
+            "max": round(float(full_df[f].max()), 4),
+        }
+        for f in features
+    }
 
     # 预测散点（部署口径测试集：实际 vs 预测），前端画图用；最多 500 点
     scatter = [
@@ -101,7 +132,7 @@ def run_training(
         "name": name or f"{algo.label} 实验",
         "algorithm": algorithm_name,
         "algorithm_label": algo.label,
-        "is_baseline": algorithm_name in ("persistence_baseline", "linear_regression"),
+        "is_baseline": algorithm_name in BASELINE_NAMES,
         "dataset_name": dataset_name,
         "dataset_title": cfg["title"],
         "features": features,
@@ -123,8 +154,10 @@ def run_training(
         "cv_metrics": cv_metrics,  # 同分布交叉验证口径（天数不足时为 None）
         "deployed_on_full_data": True,  # 上线模型已用全量数据重训
         "feature_importance": importance,
+        "feature_ranges": feature_ranges,  # 训练取值范围，用于识别外推
         "scatter": scatter,
-        "target_task": cfg["target_task"],  # 表格→turbidity_prediction / 图像→floc_assessment
+        "target_task": cfg["target_task"],  # 预测/加药推荐/矾花评估/多模态
+        "residual_base": residual_base,  # 非空表示模型输出的是相对该列的变化量
     }
     registry.save_experiment(record, model)
     # scatter 较大，列表接口不返回，仅详情接口带

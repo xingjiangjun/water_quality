@@ -1,6 +1,6 @@
 """算法注册表。新增框架：实现 Algorithm 接口后在此注册即可。"""
 
-from app.ml.algorithms.baselines import LinearBaseline, PersistenceBaseline
+from app.ml.algorithms.baselines import CarryForwardBaseline, LinearBaseline, PersistenceBaseline
 from app.ml.algorithms.gbdt import (
     CatBoostAlgorithm,
     LightGBMAlgorithm,
@@ -12,6 +12,7 @@ from app.ml.algorithms.neural import MLPAlgorithm
 # 顺序即前端展示顺序：基线 → 梯度提升 → 深度
 _ALGORITHM_CLASSES = [
     PersistenceBaseline,
+    CarryForwardBaseline,
     LinearBaseline,
     LightGBMAlgorithm,
     RandomForestAlgorithm,
@@ -30,6 +31,9 @@ except ImportError:
 
 ALGORITHMS = {cls.name: cls() for cls in _ALGORITHM_CLASSES}
 
+# 基线算法：仅作参照，不参与"最优模型"评选
+BASELINE_NAMES = ("persistence_baseline", "carry_forward_baseline", "linear_regression")
+
 
 def get_algorithm(name: str):
     if name not in ALGORITHMS:
@@ -44,7 +48,7 @@ def list_algorithms() -> list[dict]:
             "label": algo.label,
             "description": algo.description,
             "handles_nan": algo.handles_nan,
-            "is_baseline": algo.name in ("persistence_baseline", "linear_regression"),
+            "is_baseline": algo.name in BASELINE_NAMES,
             "param_specs": [p.to_dict() for p in algo.param_specs],
         }
         for algo in ALGORITHMS.values()

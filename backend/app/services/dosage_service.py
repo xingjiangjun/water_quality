@@ -10,13 +10,13 @@ from app.services.mock_models import dosage_optimizer
 
 
 def recommend_dosage(request: DosageRecommendationRequest) -> DosageRecommendationResponse:
-    # 加药推荐复用出水浊度正向模型，须先激活一个表格模型
-    active_id = active_model.get_active_experiment_id("turbidity_prediction")
+    # 加药推荐用专属的正向模型（dosage_forward），与出水浊度预测模型分开激活
+    active_id = active_model.get_active_experiment_id("dosage_forward")
     exp = registry.get_experiment(active_id) if active_id else None
     if exp is None:
         raise HTTPException(
             status_code=400,
-            detail="尚未激活出水浊度模型：加药推荐依赖正向模型，请先在「模型训练」训练并激活一个表格模型",
+            detail="尚未激活加药推荐正向模型：请在「模型训练」用「加药推荐正向训练集」训练并激活一个模型",
         )
 
     result = dosage_optimizer.recommend_dosage(
@@ -30,6 +30,8 @@ def recommend_dosage(request: DosageRecommendationRequest) -> DosageRecommendati
         dosage_step=request.dosage_step,
         safety_margin=request.safety_margin,
         model_name=exp["name"],
+        # 训练时见过的投药区间，用于把搜索限制在有数据支撑的范围内
+        trained_dose_range=(exp.get("feature_ranges") or {}).get("coagulant_dosage_kg_per_kt"),
     )
     # 推荐指标（kg/kt）换算为当前水量下的加药泵流量，便于现场直接执行
     pump_rate = kg_per_kt_to_pump_rate(

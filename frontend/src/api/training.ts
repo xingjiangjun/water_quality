@@ -42,10 +42,12 @@ export async function deleteExperiment(id: string): Promise<void> {
   await http.delete(`/training/experiments/${id}`)
 }
 
-export async function activateExperiment(id: string): Promise<void> {
-  await http.post(`/training/experiments/${id}/activate`)
+/** 激活实验；后端按实验自身的目标任务落位，返回该任务名 */
+export async function activateExperiment(id: string): Promise<{ task: string }> {
+  const { data } = await http.post<{ task: string }>(`/training/experiments/${id}/activate`)
+  return data
 }
 
-export async function deactivateModel(): Promise<void> {
-  await http.post('/training/deactivate')
+export async function deactivateModel(task: string): Promise<void> {
+  await http.post('/training/deactivate', null, { params: { task } })
 }

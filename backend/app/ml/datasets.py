@@ -65,13 +65,83 @@ _MULTIMODAL_FEATURES = [
     {"raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"}
 ] + _IMAGE_FEATURES
 
+
+# ---------- 出水浊度预测专用特征 ----------
+#
+# 这套特征含出水/澄清池浊度自身的历史，是投药的下游结果：
+# 用于「预测未来出水浊度」完全正当（预测时这些读数确实已知），
+# 但绝不能用于「加药推荐正向模型」——模型会绕开投药量直接看下游浊度。
+# 因此两个任务用两套特征目录，各自独立训练、独立激活。
+
+_HISTORY_PREFIX_LABELS = {
+    "eff": "出水浊度", "clar": "澄清池浊度", "rawt": "原水浊度",
+    "dose": "投药指标", "flow": "进水流量",
+}
+_HISTORY_STAT_LABELS = {
+    "mean": "{w}分钟均值", "delta": "{w}分钟变化量",
+    "std": "{w}分钟波动率", "slope": "{w}分钟斜率",
+}
+
+
+def _history_features() -> list[dict[str, Any]]:
+    """由 pipeline 的历史特征列名生成带中文标签的特征目录（顺序保持一致）。"""
+    from app.services.pipeline_service import history_feature_names
+
+    catalog: list[dict[str, Any]] = []
+    for name in history_feature_names():
+        if name == "effluent_turbidity_t":
+            catalog.append({
+                "name": name, "label": "当前出水浊度", "unit": "NTU", "default": True,
+                "group": "history", "required": True,
+                "reason": "残差建模的基准：模型学的是相对当前值的变化量，必选",
+            })
+            continue
+        if name == "hour_of_day":
+            catalog.append({
+                "name": name, "label": "时段（小时）", "unit": "", "default": True,
+                "group": "history", "required": False, "reason": "进出水存在明显日周期",
+            })
+            continue
+        prefix, stat, window = name.split("_")
+        catalog.append({
+            "name": name,
+            "label": f"{_HISTORY_PREFIX_LABELS[prefix]}·{_HISTORY_STAT_LABELS[stat].format(w=window)}",
+            "unit": "", "default": True, "group": "history", "required": False,
+            "reason": "t 时刻及之前的历史统计量（严格因果，不含未来信息）",
+        })
+    return catalog
+
+
+# 预测用的即时水质特征：沿用表格那套，但流量在这里是正当输入（无需保投药杠杆）
+_FORECAST_INSTANT = [
+    {**f, "default": True, "group": "recommended",
+     "reason": "决策时已知的即时读数" if f["name"] != "flow_rate" else "预测任务下流量是正当输入（本模型不用于加药推荐）"}
+    for f in _TABULAR_FEATURES
+    if f["name"] in {"raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"}
+] + [
+    {"name": "clarifier_turbidity", "label": "澄清池出水浊度", "unit": "NTU", "default": True,
+     "group": "recommended", "required": False, "reason": "上游工艺段实测浊度，预测时已知，信息量大"},
+]
+
+_FORECAST_FEATURES = _FORECAST_INSTANT + _history_features()
+
 # 数据集配置：时间列 + 特征目录
+# csv_name 缺省等于 key；两个配置可共用同一份 CSV，只是特征目录与目标任务不同。
+# residual_base 非空时训练目标改为 (标签 − 该列)，预测时再加回，即“持值 + 学习修正”。
 DATASET_CONFIGS: dict[str, dict[str, Any]] = {
+    "train_turbidity_forecast": {
+        "title": "出水浊度预测训练集（水质 + 投药 + 历史 → t+48min 出水浊度）",
+        "csv_name": "train_tabular_forward",
+        "time_column": "sample_time",
+        "feature_catalog": _FORECAST_FEATURES,
+        "target_task": "turbidity_prediction",
+        "residual_base": "effluent_turbidity_t",
+    },
     "train_tabular_forward": {
-        "title": "表格正向训练集（水质 + 投药 → 出水浊度）",
+        "title": "加药推荐正向训练集（水质 + 投药 → 出水浊度）",
         "time_column": "sample_time",
         "feature_catalog": _TABULAR_FEATURES,
-        "target_task": "turbidity_prediction",
+        "target_task": "dosage_forward",
     },
     "train_image_forward": {
         "title": "图像正向训练集（矾花特征 → 出水浊度）",
@@ -98,11 +168,17 @@ def get_config(name: str) -> dict[str, Any]:
     return DATASET_CONFIGS[name]
 
 
+def dataset_path(name: str) -> Path:
+    """数据集 CSV 路径。多个配置可共用一份 CSV（csv_name 指向同一文件）。"""
+    cfg = get_config(name)
+    return PROCESSED_DIR / f"{cfg.get('csv_name', name)}.csv"
+
+
 def list_datasets() -> list[dict[str, Any]]:
     """列出已生成 CSV 的训练数据集，附各自的时间范围与特征目录。"""
     datasets: list[dict[str, Any]] = []
     for name, cfg in DATASET_CONFIGS.items():
-        path = PROCESSED_DIR / f"{name}.csv"
+        path = dataset_path(name)
         if not path.exists():
             continue
         tcol = cfg["time_column"]
@@ -130,7 +206,7 @@ def load_dataset(
     """加载数据集，按时间过滤，剔除特征/标签缺失行，返回排序后的 DataFrame 与统计。"""
     cfg = get_config(name)
     tcol = cfg["time_column"]
-    path = PROCESSED_DIR / f"{name}.csv"
+    path = dataset_path(name)
     if not path.exists():
         raise FileNotFoundError(f"数据集不存在：{name}，请先运行对应流水线生成")
 
@@ -148,9 +224,17 @@ def load_dataset(
     if not features:
         raise ValueError("至少选择一个特征")
 
+    # 残差建模的基准列必须有值，否则无法还原绝对预测值
+    residual_base = cfg.get("residual_base")
+    required = [*features, TARGET_COLUMN]
+    if residual_base:
+        if residual_base not in df.columns:
+            raise ValueError(f"数据集缺少残差基准列：{residual_base}，请重新运行数据清洗流水线生成历史特征")
+        required.append(residual_base)
+
     df = df.sort_values(tcol).reset_index(drop=True)
     before = len(df)
-    df = df.dropna(subset=[*features, TARGET_COLUMN])
+    df = df.dropna(subset=required)
     df = df[df[TARGET_COLUMN] > 0].reset_index(drop=True)
     dropped = before - len(df)
 
@@ -161,6 +245,7 @@ def load_dataset(
         "df": df,
         "features": features,
         "time_column": tcol,
+        "residual_base": residual_base,
         "total_rows": total_rows,
         "used_rows": int(len(df)),
         "dropped_rows": int(dropped),
@@ -169,8 +254,17 @@ def load_dataset(
     }
 
 
-def time_split(df: pd.DataFrame, features: list[str], train_ratio: float, time_column: str) -> dict[str, Any]:
-    """按时间顺序切分：前 train_ratio 训练，其余测试（不打乱，避免未来信息泄漏）。"""
+def time_split(
+    df: pd.DataFrame,
+    features: list[str],
+    train_ratio: float,
+    time_column: str,
+    residual_base: str | None = None,
+) -> dict[str, Any]:
+    """按时间顺序切分：前 train_ratio 训练，其余测试（不打乱，避免未来信息泄漏）。
+
+    residual_base 非空时额外返回两段的基准值，供残差建模加减还原。
+    """
     n = len(df)
     cut = int(n * train_ratio)
     cut = max(10, min(cut, n - 5))
@@ -180,6 +274,8 @@ def time_split(df: pd.DataFrame, features: list[str], train_ratio: float, time_c
         "y_train": train_df[TARGET_COLUMN],
         "X_test": test_df[features],
         "y_test": test_df[TARGET_COLUMN],
+        "base_train": train_df[residual_base] if residual_base else None,
+        "base_test": test_df[residual_base] if residual_base else None,
         "train_rows": int(len(train_df)),
         "test_rows": int(len(test_df)),
         "split_time": str(test_df[time_column].iloc[0]),

@@ -21,7 +21,7 @@ export interface FeatureCatalogItem {
   label: string
   unit: string
   default: boolean
-  group: 'recommended' | 'lever' | 'discouraged'
+  group: 'recommended' | 'lever' | 'discouraged' | 'history'
   required: boolean
   reason: string
 }
@@ -80,6 +80,10 @@ export interface Experiment {
   test_metrics: Metrics
   cv_metrics: Metrics | null
   deployed_on_full_data?: boolean
+  /** 该实验服务的任务：出水浊度预测 / 加药推荐 / 矾花评估 / 多模态 */
+  target_task: string
+  /** 残差建模的基准列；非空表示模型学的是相对该列的变化量 */
+  residual_base?: string | null
   feature_importance: Record<string, number> | null
   scatter?: ScatterPoint[]
   is_active?: boolean
