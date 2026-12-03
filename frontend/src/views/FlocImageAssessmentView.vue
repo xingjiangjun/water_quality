@@ -7,6 +7,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import RiskTag from '@/components/common/RiskTag.vue'
 import { assessFlocImage } from '@/api/images'
 import type { FlocImageAssessmentResponse } from '@/types/image'
+import { formatBeijingTime } from '@/utils/time'
 
 const form = reactive({
   image_time: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
@@ -71,7 +72,7 @@ const featureCards = computed(() => {
 })
 
 function formatTime(value?: string) {
-  return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '--'
+  return formatBeijingTime(value)
 }
 </script>
 
@@ -154,7 +155,7 @@ function formatTime(value?: string) {
               <div class="state-block">
                 <div class="state-label">预测出水浊度</div>
                 <div class="state-value metric-value">
-                  {{ result.predicted_effluent_turbidity.toFixed(2) }}
+                  {{ result.predicted_effluent_turbidity?.toFixed(2) ?? '暂无有效预测' }}
                   <span class="state-unit">NTU</span>
                 </div>
               </div>

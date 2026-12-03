@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import {
   Odometer,
@@ -13,20 +13,41 @@ import {
   Setting
 } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
+import { fetchRuntimeAlarms, type RuntimeAlarm } from '@/api/runtime'
 
 const route = useRoute()
+const router = useRouter()
 const appStore = useAppStore()
 
 const now = ref(dayjs().format('YYYY-MM-DD HH:mm:ss'))
 let timer = 0
+const globalAlarms = ref<RuntimeAlarm[]>([])
+let alarmTimer = 0
+
+async function refreshAlarms() {
+  try {
+    globalAlarms.value = (await fetchRuntimeAlarms(true)).items
+  } catch {
+    // HTTP 拦截器负责提示，顶部报警不阻塞页面导航。
+  }
+}
+
+function openAlarmCenter() {
+  router.push({ path: '/settings', query: { tab: 'alarms' } })
+}
 
 onMounted(() => {
   timer = window.setInterval(() => {
     now.value = dayjs().format('YYYY-MM-DD HH:mm:ss')
   }, 1000)
+  refreshAlarms()
+  alarmTimer = window.setInterval(refreshAlarms, 15000)
 })
 
-onBeforeUnmount(() => window.clearInterval(timer))
+onBeforeUnmount(() => {
+  window.clearInterval(timer)
+  window.clearInterval(alarmTimer)
+})
 
 const menuItems = [
   { index: '/', title: '首页看板', icon: Odometer },
@@ -91,6 +112,12 @@ const menuItems = [
           <span class="header-clock">{{ now }}</span>
         </div>
       </el-header>
+
+      <button v-if="globalAlarms.length" type="button" class="global-alarm-bar" :class="globalAlarms[0].severity === 'green' ? 'alarm-green' : 'alarm-red'" @click="openAlarmCenter">
+        <span class="alarm-light" />
+        <span>全局报警：{{ globalAlarms[0].message }}</span>
+        <span class="alarm-count">{{ globalAlarms.length }} 条未解决</span>
+      </button>
 
       <el-main class="layout-content">
         <router-view v-slot="{ Component }">
@@ -241,6 +268,28 @@ const menuItems = [
   padding: 20px 24px;
   overflow-y: auto;
 }
+
+.global-alarm-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 18px;
+  border: 0;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  animation: alarm-flash 1.4s ease-in-out infinite;
+}
+.global-alarm-bar:hover { filter: brightness(1.12); }
+.alarm-red { background: rgba(220, 38, 38, 0.9); }
+.alarm-green { background: rgba(22, 163, 74, 0.9); }
+.alarm-light { width: 9px; height: 9px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px #fff; }
+.alarm-count { margin-left: auto; opacity: .85; }
+@keyframes alarm-flash { 50% { filter: brightness(1.28); } }
 
 .layout-footer {
   margin-top: 28px;

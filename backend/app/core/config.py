@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # 上传与磁盘保护
     max_video_upload_gb: float = 5.0
     min_free_disk_gb: float = 3.0
+    shadow_worker_enabled: bool = True
+    shadow_image_dirs: str = "storage/uploads"
 
     @property
     def cors_origin_list(self) -> list[str]:

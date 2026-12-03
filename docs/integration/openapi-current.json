@@ -1,0 +1,5020 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "水质混凝投药与矾花图像预测平台 API",
+    "description": "水处理混凝投药辅助决策原型系统。所有模型输出仅用于辅助决策，不直接控制投药设备。预测由各任务激活的训练模型提供；未激活模型时相关接口返回提示而非 mock 兜底。",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Health Check",
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Health Check Api V1 Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/predictions/effluent-turbidity": {
+      "post": {
+        "tags": [
+          "predictions"
+        ],
+        "summary": "Predict Effluent Turbidity",
+        "description": "出水浊度预测：t 时刻水质 + 投药量 → t + 48 min 出水浊度。",
+        "operationId": "predict_effluent_turbidity_api_v1_predictions_effluent_turbidity_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TurbidityPredictionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurbidityPredictionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/dosage/recommendation": {
+      "post": {
+        "tags": [
+          "dosage"
+        ],
+        "summary": "Recommend Dosage",
+        "description": "加药量推荐：当前水质 + 目标出水浊度 → 安全且相对较低的推荐剂量（仅辅助决策）。",
+        "operationId": "recommend_dosage_api_v1_dosage_recommendation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DosageRecommendationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DosageRecommendationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/images/floc-assessment": {
+      "post": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Assess Floc Image",
+        "description": "矾花图像评估：仅基于图像。t + 24 min 图像 → t + 48 min 出水浊度。",
+        "operationId": "assess_floc_image_api_v1_images_floc_assessment_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_assess_floc_image_api_v1_images_floc_assessment_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlocImageAssessmentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/multimodal/predict": {
+      "post": {
+        "tags": [
+          "multimodal"
+        ],
+        "summary": "Predict Multimodal",
+        "description": "多模态预测：t 时刻水质投药 + t+24min 矾花图像 → t+48min 出水浊度。",
+        "operationId": "predict_multimodal_api_v1_multimodal_predict_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_predict_multimodal_api_v1_multimodal_predict_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultimodalPredictionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/schema": {
+      "get": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Get Dataset Schema",
+        "description": "返回数据采集规划阶段的全部数据表定义。",
+        "operationId": "get_dataset_schema_api_v1_datasets_schema_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetSchemaResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/files": {
+      "get": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "List Data Files",
+        "description": "列出所有原始数据文件（data_samples 手动放置 + 网页上传），含解析摘要。",
+        "operationId": "list_data_files_api_v1_datasets_files_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Data Files Api V1 Datasets Files Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Upload Data File",
+        "description": "上传水厂导出 xlsx / csv，按文件名关键字自动归类。",
+        "operationId": "upload_data_file_api_v1_datasets_files_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_data_file_api_v1_datasets_files_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Upload Data File Api V1 Datasets Files Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/files/{file_id}": {
+      "delete": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Delete Data File",
+        "description": "删除指定数据文件（手动放置与上传的均可删除）。",
+        "operationId": "delete_data_file_api_v1_datasets_files__file_id__delete",
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Data File Api V1 Datasets Files  File Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/export/{kind}": {
+      "get": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Export Processed",
+        "description": "下载流水线产物：train（训练表）或 merged（分钟级合并表）。",
+        "operationId": "export_processed_api_v1_datasets_export__kind__get",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/datasets/mock/sensor-records": {
+      "get": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Get Sensor Records",
+        "description": "返回传感器时序数据：优先流水线处理后的真实数据，无则回退 mock。",
+        "operationId": "get_sensor_records_api_v1_datasets_mock_sensor_records_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 96,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "start_time",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start Time"
+            }
+          },
+          {
+            "name": "end_time",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End Time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SensorRecordsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/run": {
+      "post": {
+        "tags": [
+          "pipeline"
+        ],
+        "summary": "Run Pipeline",
+        "description": "启动后台清洗任务（解析→合并→换算→清洗→滞后对齐→输出）。\n\n任务在后端独立运行，立即返回当前状态；前端通过 /pipeline/status 轮询进度，\n切换页面或刷新都不影响任务执行。",
+        "operationId": "run_pipeline_api_v1_pipeline_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Run Pipeline Api V1 Pipeline Run Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/status": {
+      "get": {
+        "tags": [
+          "pipeline"
+        ],
+        "summary": "Get Pipeline Status",
+        "description": "返回后台清洗任务状态（idle/running/done/error）及进度/结果。",
+        "operationId": "get_pipeline_status_api_v1_pipeline_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Pipeline Status Api V1 Pipeline Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/cleaning-rules": {
+      "get": {
+        "tags": [
+          "pipeline"
+        ],
+        "summary": "Get Default Cleaning Rules",
+        "description": "返回默认区间清洗规则，供页面初始化（可调整后随 /run 提交）。",
+        "operationId": "get_default_cleaning_rules_api_v1_pipeline_cleaning_rules_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Get Default Cleaning Rules Api V1 Pipeline Cleaning Rules Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/last-run": {
+      "get": {
+        "tags": [
+          "pipeline"
+        ],
+        "summary": "Get Last Run",
+        "description": "返回上次流水线运行报告（无记录时返回空对象）。",
+        "operationId": "get_last_run_api_v1_pipeline_last_run_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Last Run Api V1 Pipeline Last Run Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/floc-images": {
+      "post": {
+        "tags": [
+          "pipeline"
+        ],
+        "summary": "Run Floc Image Pipeline",
+        "description": "矾花图像清洗流水线（预留接口，待图像数据落地后实现）。",
+        "operationId": "run_floc_image_pipeline_api_v1_pipeline_floc_images_post",
+        "responses": {
+          "501": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Run Floc Image Pipeline Api V1 Pipeline Floc Images Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "List Videos",
+        "description": "已上传的矾花视频列表。",
+        "operationId": "list_videos_api_v1_videos_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Videos Api V1 Videos Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Upload Video",
+        "description": "上传矾花视频（mp4/avi/mov/mkv），流式落盘。",
+        "operationId": "upload_video_api_v1_videos_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_video_api_v1_videos_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Upload Video Api V1 Videos Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/browse": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Browse Dir",
+        "description": "浏览服务器目录（文件夹浏览器）：返回子文件夹+视频数与上一级。\n\n仅允许在 VIDEO_SOURCE_DIRS 白名单根目录内浏览；path 为空时返回根目录列表，\n越界路径自动退回根列表。",
+        "operationId": "browse_dir_api_v1_videos_browse_get",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Browse Dir Api V1 Videos Browse Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/batch-extract": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Batch Extract",
+        "description": "启动后台批量抽帧：扫描服务器源目录所有视频抽帧入库（已抽过的跳过）。",
+        "operationId": "batch_extract_api_v1_videos_batch_extract_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchExtractRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Batch Extract Api V1 Videos Batch Extract Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/batch-extract/status": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Batch Extract Status",
+        "description": "批量抽帧任务状态。",
+        "operationId": "batch_extract_status_api_v1_videos_batch_extract_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Batch Extract Status Api V1 Videos Batch Extract Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{video_id}": {
+      "delete": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Delete Video",
+        "description": "全部删除：原片 + 全部抽帧 + 记录。",
+        "operationId": "delete_video_api_v1_videos__video_id__delete",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Video Api V1 Videos  Video Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{video_id}/file": {
+      "delete": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Delete Video File Only",
+        "description": "仅删除原片腾空间，保留抽帧与记录。",
+        "operationId": "delete_video_file_only_api_v1_videos__video_id__file_delete",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Video File Only Api V1 Videos  Video Id  File Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{video_id}/screen-frames": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Screen Frames",
+        "description": "对该视频全部抽帧做质量筛查（模糊/过曝/过暗检测），结果写回帧元数据。",
+        "operationId": "screen_frames_api_v1_videos__video_id__screen_frames_post",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Screen Frames Api V1 Videos  Video Id  Screen Frames Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/ingest/init": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Ingest Init",
+        "description": "远程抽帧上传：开始一次接收会话（视频留在本地，只上传帧）。",
+        "operationId": "ingest_init_api_v1_videos_ingest_init_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestInitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ingest Init Api V1 Videos Ingest Init Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/ingest/{video_id}/frame": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Ingest Frame",
+        "description": "上传单帧（0 基序号，服务器据此计算时刻并烧录水印）。",
+        "operationId": "ingest_frame_api_v1_videos_ingest__video_id__frame_post",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingest_frame_api_v1_videos_ingest__video_id__frame_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Ingest Frame Api V1 Videos Ingest  Video Id  Frame Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/ingest/{video_id}/done": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Ingest Done",
+        "description": "收尾：生成帧元数据并更新帧数。",
+        "operationId": "ingest_done_api_v1_videos_ingest__video_id__done_post",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Ingest Done Api V1 Videos Ingest  Video Id  Done Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{video_id}/extract-frames": {
+      "post": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Extract Frames",
+        "description": "按固定间隔抽帧，并为每帧分配绝对时间戳（τ → τ + 24 min 标签时刻）。",
+        "operationId": "extract_frames_api_v1_videos__video_id__extract_frames_post",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractFramesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Extract Frames Api V1 Videos  Video Id  Extract Frames Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{video_id}/frames": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "List Frames",
+        "description": "某视频的抽帧元数据列表。",
+        "operationId": "list_frames_api_v1_videos__video_id__frames_get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Frames Api V1 Videos  Video Id  Frames Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/videos/{video_id}/frames/{file_name}": {
+      "get": {
+        "tags": [
+          "videos"
+        ],
+        "summary": "Get Frame File",
+        "description": "帧图片文件（页面预览用）。",
+        "operationId": "get_frame_file_api_v1_videos__video_id__frames__file_name__get",
+        "parameters": [
+          {
+            "name": "video_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Video Id"
+            }
+          },
+          {
+            "name": "file_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/image-pipeline/run": {
+      "post": {
+        "tags": [
+          "image-pipeline"
+        ],
+        "summary": "Run Image Pipeline",
+        "description": "启动后台任务：对合格帧提取矾花特征并对齐 τ + 24 min 出水浊度，生成 train_image_forward。",
+        "operationId": "run_image_pipeline_api_v1_image_pipeline_run_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Run Image Pipeline Api V1 Image Pipeline Run Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/image-pipeline/status": {
+      "get": {
+        "tags": [
+          "image-pipeline"
+        ],
+        "summary": "Get Status",
+        "description": "返回图像特征流水线任务状态（idle/running/done/error）。",
+        "operationId": "get_status_api_v1_image_pipeline_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Status Api V1 Image Pipeline Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/image-pipeline/last-run": {
+      "get": {
+        "tags": [
+          "image-pipeline"
+        ],
+        "summary": "Get Last Run",
+        "operationId": "get_last_run_api_v1_image_pipeline_last_run_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Last Run Api V1 Image Pipeline Last Run Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/training/algorithms": {
+      "get": {
+        "tags": [
+          "training"
+        ],
+        "summary": "Get Algorithms",
+        "description": "可用算法及其超参定义。",
+        "operationId": "get_algorithms_api_v1_training_algorithms_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Get Algorithms Api V1 Training Algorithms Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/training/datasets": {
+      "get": {
+        "tags": [
+          "training"
+        ],
+        "summary": "Get Datasets",
+        "description": "可用训练数据集（每个数据集自带特征目录）。",
+        "operationId": "get_datasets_api_v1_training_datasets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Datasets Api V1 Training Datasets Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/training/experiments": {
+      "get": {
+        "tags": [
+          "training"
+        ],
+        "summary": "List Experiments",
+        "description": "实验列表（不含散点数据），按各自任务标注是否激活。",
+        "operationId": "list_experiments_api_v1_training_experiments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Experiments Api V1 Training Experiments Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "training"
+        ],
+        "summary": "Create Experiment",
+        "description": "运行一次训练实验：加载数据 → 时间切分 → 训练 → 评估 → 保存。",
+        "operationId": "create_experiment_api_v1_training_experiments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Experiment Api V1 Training Experiments Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/training/experiments/{experiment_id}": {
+      "get": {
+        "tags": [
+          "training"
+        ],
+        "summary": "Get Experiment",
+        "description": "实验详情（含预测散点与特征重要度）。",
+        "operationId": "get_experiment_api_v1_training_experiments__experiment_id__get",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Experiment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Experiment Api V1 Training Experiments  Experiment Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "training"
+        ],
+        "summary": "Delete Experiment",
+        "operationId": "delete_experiment_api_v1_training_experiments__experiment_id__delete",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Experiment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Experiment Api V1 Training Experiments  Experiment Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/training/experiments/{experiment_id}/activate": {
+      "post": {
+        "tags": [
+          "training"
+        ],
+        "summary": "Activate Experiment",
+        "description": "将实验设为对应任务的当前模型：表格→出水浊度预测/加药推荐；图像→矾花评估。",
+        "operationId": "activate_experiment_api_v1_training_experiments__experiment_id__activate_post",
+        "parameters": [
+          {
+            "name": "experiment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Experiment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Activate Experiment Api V1 Training Experiments  Experiment Id  Activate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/training/deactivate": {
+      "post": {
+        "tags": [
+          "training"
+        ],
+        "summary": "Deactivate",
+        "description": "恢复某任务使用内置 mock 模型。",
+        "operationId": "deactivate_api_v1_training_deactivate_post",
+        "parameters": [
+          {
+            "name": "task",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "turbidity_prediction",
+              "title": "Task"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Deactivate Api V1 Training Deactivate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/status": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Get Model Status",
+        "description": "按任务返回当前激活的真实模型与全部训练实验。激活在「模型训练」页操作。",
+        "operationId": "get_model_status_api_v1_models_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Model Status Api V1 Models Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/config": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Get Runtime Config",
+        "operationId": "get_runtime_config_api_v1_runtime_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Runtime Config Api V1 Runtime Config Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Patch Runtime Config",
+        "operationId": "patch_runtime_config_api_v1_runtime_config_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimeConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Patch Runtime Config Api V1 Runtime Config Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/sources/status": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Get Source Status",
+        "operationId": "get_source_status_api_v1_runtime_sources_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Source Status Api V1 Runtime Sources Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/sources/check": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Check Source",
+        "operationId": "check_source_api_v1_runtime_sources_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Check Source Api V1 Runtime Sources Check Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/storage/status": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Get Storage Status",
+        "operationId": "get_storage_status_api_v1_runtime_storage_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Storage Status Api V1 Runtime Storage Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/storage/backup": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Backup Storage",
+        "operationId": "backup_storage_api_v1_runtime_storage_backup_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Backup Storage Api V1 Runtime Storage Backup Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/water": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Ingest Water",
+        "operationId": "ingest_water_api_v1_runtime_water_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaterIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ingest Water Api V1 Runtime Water Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/images": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Ingest Image",
+        "operationId": "ingest_image_api_v1_runtime_images_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ingest Image Api V1 Runtime Images Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/effluent": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Ingest Effluent",
+        "operationId": "ingest_effluent_api_v1_runtime_effluent_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EffluentIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ingest Effluent Api V1 Runtime Effluent Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/prediction": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Ingest Prediction",
+        "operationId": "ingest_prediction_api_v1_runtime_prediction_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PredictionIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Ingest Prediction Api V1 Runtime Prediction Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/missing": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Report Missing",
+        "operationId": "report_missing_api_v1_runtime_missing_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissingDataRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Report Missing Api V1 Runtime Missing Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/demo-cycle": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Demo Cycle",
+        "operationId": "demo_cycle_api_v1_runtime_demo_cycle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoCycleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Demo Cycle Api V1 Runtime Demo Cycle Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/simulation/start": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Start Simulation",
+        "operationId": "start_simulation_api_v1_runtime_simulation_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulationStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Start Simulation Api V1 Runtime Simulation Start Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/simulation/status": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Simulation Status",
+        "operationId": "simulation_status_api_v1_runtime_simulation_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Simulation Status Api V1 Runtime Simulation Status Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/simulation/pause": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Pause Simulation",
+        "operationId": "pause_simulation_api_v1_runtime_simulation_pause_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Pause Simulation Api V1 Runtime Simulation Pause Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/simulation/resume": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Resume Simulation",
+        "operationId": "resume_simulation_api_v1_runtime_simulation_resume_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Resume Simulation Api V1 Runtime Simulation Resume Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/simulation/stop": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Stop Simulation",
+        "operationId": "stop_simulation_api_v1_runtime_simulation_stop_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Stop Simulation Api V1 Runtime Simulation Stop Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/human-action": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Record Human Action",
+        "operationId": "record_human_action_api_v1_runtime_human_action_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HumanActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Record Human Action Api V1 Runtime Human Action Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/cycles": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Get Cycles",
+        "operationId": "get_cycles_api_v1_runtime_cycles_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Cycles Api V1 Runtime Cycles Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/human-actions": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Get Human Actions",
+        "operationId": "get_human_actions_api_v1_runtime_human_actions_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Human Actions Api V1 Runtime Human Actions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/predictions": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Get Predictions",
+        "operationId": "get_predictions_api_v1_runtime_predictions_get",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Predictions Api V1 Runtime Predictions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/alarms": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Get Alarms",
+        "operationId": "get_alarms_api_v1_runtime_alarms_get",
+        "parameters": [
+          {
+            "name": "active_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Active Only"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(all|active|resolved)$",
+              "default": "all",
+              "title": "Status"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Alarms Api V1 Runtime Alarms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/runtime/alarms/{alarm_id}/resolve": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Resolve Alarm",
+        "operationId": "resolve_alarm_api_v1_runtime_alarms__alarm_id__resolve_post",
+        "parameters": [
+          {
+            "name": "alarm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Alarm Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlarmResolveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Resolve Alarm Api V1 Runtime Alarms  Alarm Id  Resolve Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shadow/events": {
+      "post": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Ingest Event",
+        "operationId": "ingest_event_api_v1_shadow_events_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShadowEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shadow/status": {
+      "get": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Status",
+        "operationId": "status_api_v1_shadow_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shadow/backup": {
+      "post": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Backup",
+        "operationId": "backup_api_v1_shadow_backup_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shadow/jobs": {
+      "get": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Jobs",
+        "operationId": "jobs_api_v1_shadow_jobs_get",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "real",
+                "replay",
+                "simulation"
+              ],
+              "type": "string",
+              "default": "real",
+              "title": "Mode"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "running",
+                    "done",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shadow/jobs/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Retry",
+        "operationId": "retry_api_v1_shadow_jobs__job_id__retry_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shadow/export": {
+      "get": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Export",
+        "description": "Bounded JSONL export; real is default, test scopes require explicit opt-in.",
+        "operationId": "export_api_v1_shadow_export_get",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "real",
+                "replay",
+                "simulation"
+              ],
+              "type": "string",
+              "default": "real",
+              "title": "Mode"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shadow/jobs/{job_id}/attempts": {
+      "get": {
+        "tags": [
+          "shadow"
+        ],
+        "summary": "Attempts",
+        "operationId": "attempts_api_v1_shadow_jobs__job_id__attempts_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AlarmResolveRequest": {
+        "properties": {
+          "operator_name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Operator Name"
+          },
+          "actual_dosage_kg_per_kt": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Dosage Kg Per Kt",
+            "description": "人工实际采用的加药指标"
+          },
+          "adjusted": {
+            "type": "boolean",
+            "title": "Adjusted",
+            "default": true
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "actual_applied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Applied At",
+            "description": "实际投药生效时间，与关闭报警时间分别记录"
+          }
+        },
+        "type": "object",
+        "required": [
+          "operator_name"
+        ],
+        "title": "AlarmResolveRequest"
+      },
+      "BatchExtractRequest": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "视频源目录（须在白名单内）"
+          },
+          "interval_seconds": {
+            "type": "number",
+            "maximum": 3600.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Interval Seconds",
+            "default": 300.0
+          },
+          "time_offset": {
+            "type": "number",
+            "title": "Time Offset",
+            "description": "起始时间偏移秒（修正 OSD 时钟差）",
+            "default": 0.0
+          },
+          "camera_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Id"
+          },
+          "screen": {
+            "type": "boolean",
+            "title": "Screen",
+            "description": "抽帧后顺带质量筛查",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "title": "BatchExtractRequest"
+      },
+      "Body_assess_floc_image_api_v1_images_floc_assessment_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "image_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Image Time"
+          },
+          "camera_id": {
+            "type": "string",
+            "title": "Camera Id",
+            "default": "CAM-01"
+          },
+          "camera_position": {
+            "type": "string",
+            "title": "Camera Position",
+            "default": "絮凝池末端"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "image_time"
+        ],
+        "title": "Body_assess_floc_image_api_v1_images_floc_assessment_post"
+      },
+      "Body_ingest_frame_api_v1_videos_ingest__video_id__frame_post": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "file"
+        ],
+        "title": "Body_ingest_frame_api_v1_videos_ingest__video_id__frame_post"
+      },
+      "Body_predict_multimodal_api_v1_multimodal_predict_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "raw_turbidity": {
+            "type": "number",
+            "title": "Raw Turbidity"
+          },
+          "raw_temperature": {
+            "type": "number",
+            "title": "Raw Temperature"
+          },
+          "raw_ph": {
+            "type": "number",
+            "title": "Raw Ph"
+          },
+          "flow_rate": {
+            "type": "number",
+            "title": "Flow Rate"
+          },
+          "coagulant_dosage_kg_per_kt": {
+            "type": "number",
+            "title": "Coagulant Dosage Kg Per Kt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "sample_time",
+          "raw_turbidity",
+          "raw_temperature",
+          "raw_ph",
+          "flow_rate",
+          "coagulant_dosage_kg_per_kt"
+        ],
+        "title": "Body_predict_multimodal_api_v1_multimodal_predict_post"
+      },
+      "Body_upload_data_file_api_v1_datasets_files_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_data_file_api_v1_datasets_files_post"
+      },
+      "Body_upload_video_api_v1_videos_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_video_api_v1_videos_post"
+      },
+      "CandidatePoint": {
+        "properties": {
+          "dosage": {
+            "type": "number",
+            "title": "Dosage"
+          },
+          "predicted_effluent_turbidity": {
+            "type": "number",
+            "title": "Predicted Effluent Turbidity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dosage",
+          "predicted_effluent_turbidity"
+        ],
+        "title": "CandidatePoint"
+      },
+      "DatasetSchemaResponse": {
+        "properties": {
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/TableSchema"
+            },
+            "type": "array",
+            "title": "Tables"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tables"
+        ],
+        "title": "DatasetSchemaResponse"
+      },
+      "DemoCycleRequest": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "raw_turbidity": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Raw Turbidity",
+            "default": 3.0
+          },
+          "raw_temperature": {
+            "type": "number",
+            "maximum": 40.0,
+            "minimum": 0.0,
+            "title": "Raw Temperature",
+            "default": 20.0
+          },
+          "raw_ph": {
+            "type": "number",
+            "maximum": 14.0,
+            "minimum": 0.0,
+            "title": "Raw Ph",
+            "default": 7.2
+          },
+          "flow_rate_m3h": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Flow Rate M3H",
+            "default": 1600.0
+          },
+          "pac_pump_rate_dm3_min": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Pac Pump Rate Dm3 Min",
+            "default": 4.0
+          },
+          "predicted_turbidity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Turbidity"
+          },
+          "observed_effluent_turbidity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Effluent Turbidity"
+          },
+          "operator_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Name"
+          },
+          "actual_dosage_kg_per_kt": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Dosage Kg Per Kt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time"
+        ],
+        "title": "DemoCycleRequest",
+        "description": "用于未接入水厂前验证完整闭环的模拟周期。"
+      },
+      "DosageRecommendationRequest": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "raw_turbidity": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Raw Turbidity"
+          },
+          "raw_temperature": {
+            "type": "number",
+            "maximum": 40.0,
+            "minimum": 0.0,
+            "title": "Raw Temperature"
+          },
+          "raw_ph": {
+            "type": "number",
+            "maximum": 14.0,
+            "minimum": 0.0,
+            "title": "Raw Ph"
+          },
+          "flow_rate": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Flow Rate"
+          },
+          "target_effluent_turbidity": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Target Effluent Turbidity",
+            "description": "目标出水浊度 NTU"
+          },
+          "min_dosage": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Min Dosage",
+            "description": "最小投药指标 kg/kt",
+            "default": 5.0
+          },
+          "max_dosage": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Max Dosage",
+            "description": "最大投药指标 kg/kt",
+            "default": 60.0
+          },
+          "dosage_step": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Dosage Step",
+            "description": "搜索步长 kg/kt",
+            "default": 1.0
+          },
+          "safety_margin": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Safety Margin",
+            "description": "安全裕度 NTU",
+            "default": 0.05
+          },
+          "coagulant_concentration": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coagulant Concentration",
+            "description": "PAC 药液浓度 kg/L；留空沿用系统配置"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time",
+          "raw_turbidity",
+          "raw_temperature",
+          "raw_ph",
+          "flow_rate",
+          "target_effluent_turbidity"
+        ],
+        "title": "DosageRecommendationRequest"
+      },
+      "DosageRecommendationResponse": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "target_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Target Time"
+          },
+          "recommended_dosage": {
+            "type": "number",
+            "title": "Recommended Dosage"
+          },
+          "equivalent_pump_rate_lpm": {
+            "type": "number",
+            "title": "Equivalent Pump Rate Lpm"
+          },
+          "predicted_effluent_turbidity": {
+            "type": "number",
+            "title": "Predicted Effluent Turbidity"
+          },
+          "target_effluent_turbidity": {
+            "type": "number",
+            "title": "Target Effluent Turbidity"
+          },
+          "safety_margin": {
+            "type": "number",
+            "title": "Safety Margin"
+          },
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "unknown"
+            ],
+            "title": "Risk Level"
+          },
+          "dose_sensitive": {
+            "type": "boolean",
+            "title": "Dose Sensitive",
+            "default": true
+          },
+          "candidate_curve": {
+            "items": {
+              "$ref": "#/components/schemas/CandidatePoint"
+            },
+            "type": "array",
+            "title": "Candidate Curve"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "explanation_items": {
+            "items": {
+              "$ref": "#/components/schemas/ExplanationItem"
+            },
+            "type": "array",
+            "title": "Explanation Items"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time",
+          "target_time",
+          "recommended_dosage",
+          "equivalent_pump_rate_lpm",
+          "predicted_effluent_turbidity",
+          "target_effluent_turbidity",
+          "safety_margin",
+          "risk_level",
+          "candidate_curve",
+          "model_name",
+          "explanation_items",
+          "message"
+        ],
+        "title": "DosageRecommendationResponse"
+      },
+      "EffluentIngestRequest": {
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "raw_payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Payload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "timestamp",
+          "value"
+        ],
+        "title": "EffluentIngestRequest"
+      },
+      "ExplanationItem": {
+        "properties": {
+          "feature": {
+            "type": "string",
+            "title": "Feature"
+          },
+          "effect": {
+            "type": "string",
+            "title": "Effect"
+          }
+        },
+        "type": "object",
+        "required": [
+          "feature",
+          "effect"
+        ],
+        "title": "ExplanationItem",
+        "description": "单条预测解释，feature 为英文字段名，effect 为面向运行人员的中文说明。"
+      },
+      "ExtractFramesRequest": {
+        "properties": {
+          "start_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start Time",
+            "description": "视频起始时刻（帧时间戳 = 起始时刻 + 帧偏移）"
+          },
+          "interval_seconds": {
+            "type": "number",
+            "maximum": 3600.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Interval Seconds",
+            "description": "抽帧间隔（秒）",
+            "default": 60.0
+          },
+          "camera_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Id",
+            "description": "相机编号"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_time"
+        ],
+        "title": "ExtractFramesRequest"
+      },
+      "FlocImageAssessmentResponse": {
+        "properties": {
+          "image_id": {
+            "type": "string",
+            "title": "Image Id"
+          },
+          "image_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Image Time"
+          },
+          "target_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Target Time"
+          },
+          "image_quality_score": {
+            "type": "number",
+            "title": "Image Quality Score"
+          },
+          "floc_state": {
+            "type": "string",
+            "title": "Floc State"
+          },
+          "predicted_effluent_turbidity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Effluent Turbidity"
+          },
+          "prediction_status": {
+            "type": "string",
+            "title": "Prediction Status",
+            "default": "ok"
+          },
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "unknown"
+            ],
+            "title": "Risk Level"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FlocImageFeatures"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image_id",
+          "image_time",
+          "target_time",
+          "image_quality_score",
+          "floc_state",
+          "predicted_effluent_turbidity",
+          "risk_level",
+          "features",
+          "model_name",
+          "message"
+        ],
+        "title": "FlocImageAssessmentResponse"
+      },
+      "FlocImageFeatures": {
+        "properties": {
+          "floc_count": {
+            "type": "integer",
+            "title": "Floc Count"
+          },
+          "mean_area": {
+            "type": "number",
+            "title": "Mean Area"
+          },
+          "texture_entropy": {
+            "type": "number",
+            "title": "Texture Entropy"
+          },
+          "blur_score": {
+            "type": "number",
+            "title": "Blur Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "floc_count",
+          "mean_area",
+          "texture_entropy",
+          "blur_score"
+        ],
+        "title": "FlocImageFeatures"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HumanActionRequest": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "operator_name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Operator Name"
+          },
+          "recommended_dosage_kg_per_kt": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Dosage Kg Per Kt"
+          },
+          "actual_dosage_kg_per_kt": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Actual Dosage Kg Per Kt"
+          },
+          "adopted": {
+            "type": "boolean",
+            "title": "Adopted",
+            "default": false
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "cycle_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Id"
+          },
+          "actual_applied_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Applied At",
+            "description": "实际投药生效时间；未提供则不推断为原周期时间"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time",
+          "operator_name",
+          "actual_dosage_kg_per_kt"
+        ],
+        "title": "HumanActionRequest"
+      },
+      "ImageIngestRequest": {
+        "properties": {
+          "image_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Image Time"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image_time"
+        ],
+        "title": "ImageIngestRequest"
+      },
+      "IngestInitRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "视频文件名，如 video_20250908_222010.mp4"
+          },
+          "start_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start Time",
+            "description": "视频起始时刻"
+          },
+          "interval_seconds": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Interval Seconds",
+            "description": "抽帧间隔秒",
+            "default": 300.0
+          },
+          "camera_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Camera Id"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "start_time"
+        ],
+        "title": "IngestInitRequest"
+      },
+      "MissingDataRequest": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Source"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          },
+          "minutes": {
+            "type": "integer",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "default": 1
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "timestamp"
+        ],
+        "title": "MissingDataRequest"
+      },
+      "MultimodalPredictionResponse": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "image_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Image Time"
+          },
+          "target_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Target Time"
+          },
+          "predicted_effluent_turbidity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Effluent Turbidity"
+          },
+          "uncertainty_range": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uncertainty Range"
+          },
+          "prediction_status": {
+            "type": "string",
+            "title": "Prediction Status",
+            "default": "ok"
+          },
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "unknown"
+            ],
+            "title": "Risk Level"
+          },
+          "image_quality_score": {
+            "type": "number",
+            "title": "Image Quality Score"
+          },
+          "floc_state": {
+            "type": "string",
+            "title": "Floc State"
+          },
+          "features": {
+            "$ref": "#/components/schemas/FlocImageFeatures"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time",
+          "image_time",
+          "target_time",
+          "predicted_effluent_turbidity",
+          "uncertainty_range",
+          "risk_level",
+          "image_quality_score",
+          "floc_state",
+          "features",
+          "model_name",
+          "message"
+        ],
+        "title": "MultimodalPredictionResponse"
+      },
+      "PipelineRunRequest": {
+        "properties": {
+          "lag_minutes": {
+            "type": "integer",
+            "maximum": 240.0,
+            "minimum": 1.0,
+            "title": "Lag Minutes",
+            "description": "滞后对齐分钟数",
+            "default": 48
+          },
+          "concentration": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Concentration",
+            "description": "PAC 药液浓度 kg/L",
+            "default": 0.294
+          },
+          "year": {
+            "type": "integer",
+            "maximum": 2100.0,
+            "minimum": 2020.0,
+            "title": "Year",
+            "description": "加药指标表所属年份",
+            "default": 2025
+          },
+          "range_rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RangeRule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Range Rules",
+            "description": "区间清洗规则，不传则用默认值"
+          }
+        },
+        "type": "object",
+        "title": "PipelineRunRequest"
+      },
+      "PredictionIngestRequest": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "predicted_turbidity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Turbidity"
+          },
+          "prediction_status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "invalid_image",
+              "missing_input",
+              "model_unavailable",
+              "failed"
+            ],
+            "title": "Prediction Status",
+            "default": "ok"
+          },
+          "alarm_eligible": {
+            "type": "boolean",
+            "title": "Alarm Eligible",
+            "default": true
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "recommended_dosage_kg_per_kt": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Dosage Kg Per Kt"
+          },
+          "input_snapshot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Snapshot"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time"
+        ],
+        "title": "PredictionIngestRequest"
+      },
+      "RangeRule": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "RangeRule",
+        "description": "单字段区间清洗规则：超出 [min, max] 的行被剔除（None 表示该侧不限）。"
+      },
+      "RuntimeConfigUpdate": {
+        "properties": {
+          "pac_concentration_kg_per_l": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pac Concentration Kg Per L"
+          },
+          "default_dosing_index_kg_per_kt": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Dosing Index Kg Per Kt"
+          },
+          "alarm_low_turbidity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alarm Low Turbidity"
+          },
+          "alarm_high_turbidity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alarm High Turbidity"
+          },
+          "alarm_consecutive_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alarm Consecutive Count"
+          },
+          "missing_sensor_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Sensor Minutes"
+          },
+          "missing_image_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Image Minutes"
+          },
+          "prediction_interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prediction Interval Minutes"
+          },
+          "shadow_primary_task": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "turbidity_prediction",
+                  "multimodal"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shadow Primary Task"
+          },
+          "water_source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Water Source"
+          },
+          "image_source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Source"
+          }
+        },
+        "type": "object",
+        "title": "RuntimeConfigUpdate"
+      },
+      "SensorRecord": {
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          },
+          "raw_turbidity": {
+            "type": "number",
+            "title": "Raw Turbidity"
+          },
+          "raw_temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Temperature"
+          },
+          "raw_ph": {
+            "type": "number",
+            "title": "Raw Ph"
+          },
+          "flow_rate": {
+            "type": "number",
+            "title": "Flow Rate"
+          },
+          "pac_pump_rate": {
+            "type": "number",
+            "title": "Pac Pump Rate"
+          },
+          "coagulant_dosage_kg_per_kt": {
+            "type": "number",
+            "title": "Coagulant Dosage Kg Per Kt"
+          },
+          "clarifier_turbidity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clarifier Turbidity"
+          },
+          "effluent_turbidity": {
+            "type": "number",
+            "title": "Effluent Turbidity"
+          },
+          "predicted_effluent_turbidity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predicted Effluent Turbidity"
+          },
+          "dosing_index_kg_per_kt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dosing Index Kg Per Kt"
+          },
+          "data_source": {
+            "type": "string",
+            "title": "Data Source",
+            "default": "mock"
+          }
+        },
+        "type": "object",
+        "required": [
+          "timestamp",
+          "raw_turbidity",
+          "raw_ph",
+          "flow_rate",
+          "pac_pump_rate",
+          "coagulant_dosage_kg_per_kt",
+          "effluent_turbidity"
+        ],
+        "title": "SensorRecord",
+        "description": "分钟级合并记录：对应流水线输出 merged_sensor.csv 的行结构。"
+      },
+      "SensorRecordsResponse": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "data_source": {
+            "type": "string",
+            "title": "Data Source"
+          },
+          "prediction_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prediction Source"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/components/schemas/SensorRecord"
+            },
+            "type": "array",
+            "title": "Records"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "data_source",
+          "records"
+        ],
+        "title": "SensorRecordsResponse"
+      },
+      "ShadowEvent": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "water",
+              "image",
+              "effluent"
+            ],
+            "title": "Kind"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "real",
+              "replay",
+              "simulation"
+            ],
+            "title": "Mode",
+            "default": "real"
+          },
+          "stream_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Stream Id",
+            "default": "west"
+          },
+          "run_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Run Id",
+            "default": "live"
+          },
+          "source": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Source"
+          },
+          "event_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Event Time"
+          },
+          "values": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Values"
+          },
+          "image_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Path"
+          },
+          "camera_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Camera Id",
+            "default": "CAM01"
+          },
+          "raw_payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Raw Payload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "source",
+          "event_time"
+        ],
+        "title": "ShadowEvent"
+      },
+      "SimulationStartRequest": {
+        "properties": {
+          "start_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "maximum": 10080.0,
+            "minimum": 60.0,
+            "title": "Duration Minutes",
+            "default": 120
+          },
+          "step_interval_ms": {
+            "type": "integer",
+            "maximum": 60000.0,
+            "minimum": 10.0,
+            "title": "Step Interval Ms",
+            "description": "每个模拟分钟对应的实际等待毫秒数",
+            "default": 100
+          },
+          "force_alarm_every_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1440.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Force Alarm Every Minutes",
+            "default": 60
+          },
+          "auto_human_action": {
+            "type": "boolean",
+            "title": "Auto Human Action",
+            "default": true
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "synthetic",
+              "replay"
+            ],
+            "title": "Mode",
+            "default": "synthetic"
+          },
+          "input_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Path"
+          }
+        },
+        "type": "object",
+        "title": "SimulationStartRequest"
+      },
+      "SourceCheckRequest": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "water",
+              "image"
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "title": "SourceCheckRequest"
+      },
+      "TableField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "description"
+        ],
+        "title": "TableField"
+      },
+      "TableSchema": {
+        "properties": {
+          "table_name": {
+            "type": "string",
+            "title": "Table Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "planned"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/TableField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "table_name",
+          "title",
+          "purpose",
+          "fields"
+        ],
+        "title": "TableSchema"
+      },
+      "TrainRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "实验名称（留空自动命名）",
+            "default": ""
+          },
+          "dataset_name": {
+            "type": "string",
+            "title": "Dataset Name",
+            "default": "train_tabular_forward"
+          },
+          "algorithm": {
+            "type": "string",
+            "title": "Algorithm"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          },
+          "train_ratio": {
+            "type": "number",
+            "exclusiveMaximum": 0.95,
+            "exclusiveMinimum": 0.5,
+            "title": "Train Ratio",
+            "default": 0.8
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
+          },
+          "end_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "algorithm",
+          "features"
+        ],
+        "title": "TrainRequest"
+      },
+      "TurbidityPredictionRequest": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "raw_turbidity": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Raw Turbidity",
+            "description": "原水浊度 NTU"
+          },
+          "raw_temperature": {
+            "type": "number",
+            "maximum": 40.0,
+            "minimum": 0.0,
+            "title": "Raw Temperature",
+            "description": "原水温度 ℃"
+          },
+          "raw_ph": {
+            "type": "number",
+            "maximum": 14.0,
+            "minimum": 0.0,
+            "title": "Raw Ph",
+            "description": "原水 pH"
+          },
+          "flow_rate": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Flow Rate",
+            "description": "二期西池进水流量 m³/h"
+          },
+          "coagulant_dosage_kg_per_kt": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Coagulant Dosage Kg Per Kt",
+            "description": "折算加药指标 kg/kt"
+          },
+          "current_effluent_turbidity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Effluent Turbidity",
+            "description": "可选：采样时刻的出水实测读数 NTU，不是48分钟后的目标值"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time",
+          "raw_turbidity",
+          "raw_temperature",
+          "raw_ph",
+          "flow_rate",
+          "coagulant_dosage_kg_per_kt"
+        ],
+        "title": "TurbidityPredictionRequest",
+        "description": "出水浊度预测请求。\n\n投药量直接采用折算加药指标 kg/kt（数值上等于 mg/L），\n与模型训练特征、加药推荐输出口径完全一致。"
+      },
+      "TurbidityPredictionResponse": {
+        "properties": {
+          "sample_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Sample Time"
+          },
+          "target_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Target Time"
+          },
+          "predicted_effluent_turbidity": {
+            "type": "number",
+            "title": "Predicted Effluent Turbidity"
+          },
+          "uncertainty_range": {
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "title": "Uncertainty Range"
+          },
+          "risk_level": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "unknown"
+            ],
+            "title": "Risk Level"
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name"
+          },
+          "explanation_items": {
+            "items": {
+              "$ref": "#/components/schemas/ExplanationItem"
+            },
+            "type": "array",
+            "title": "Explanation Items"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_time",
+          "target_time",
+          "predicted_effluent_turbidity",
+          "uncertainty_range",
+          "risk_level",
+          "model_name",
+          "explanation_items"
+        ],
+        "title": "TurbidityPredictionResponse"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WaterIngestRequest": {
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Timestamp"
+          },
+          "raw_turbidity": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Turbidity"
+          },
+          "raw_temperature": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 40.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Temperature"
+          },
+          "raw_ph": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 14.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Ph"
+          },
+          "flow_rate_m3h": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Rate M3H"
+          },
+          "pac_pump_rate_dm3_min": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pac Pump Rate Dm3 Min"
+          },
+          "dosing_index_kg_per_kt": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dosing Index Kg Per Kt"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "raw_payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Payload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "timestamp"
+        ],
+        "title": "WaterIngestRequest"
+      }
+    }
+  }
+}

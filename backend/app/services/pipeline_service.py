@@ -188,7 +188,10 @@ def load_chemical(path: str) -> pd.DataFrame:
     df = df.rename(columns={"create_date_time": "timestamp"})
     df["timestamp"] = _floor_minute(df["timestamp"])
     out = df[["timestamp", "pac2", "cqczd2"]].dropna(subset=["timestamp"])
-    out = out.rename(columns={"pac2": "pac_pump_rate", "cqczd2": "clarifier_turbidity"})
+    # cqczd2 与水质表的二期西出水浊度/tagd_bzdw 是同一物理量；保留来源列，
+    # 后续合并时由水质表的高精度值优先、投药表值仅作缺失补齐。
+    out = out.rename(columns={"pac2": "pac_pump_rate", "cqczd2": "effluent_turbidity_chemical"})
+    out["clarifier_turbidity"] = out["effluent_turbidity_chemical"]  # 兼容旧模型/旧导出字段
     return out.groupby("timestamp", as_index=False).mean()
 
 
@@ -204,6 +207,26 @@ def load_water_quality(path: str) -> pd.DataFrame:
         }
     ).dropna(subset=["timestamp"])
     return out.groupby("timestamp", as_index=False).mean()
+
+
+def reconcile_effluent_sources(frame: pd.DataFrame) -> pd.DataFrame:
+    """统一同分钟出水值；保留两路原值，高浊度本身不等于缺失。"""
+    out = frame.copy()
+    empty = pd.Series(float("nan"), index=out.index)
+    water = pd.to_numeric(out.get("effluent_turbidity_wq", out.get("effluent_turbidity", empty)), errors="coerce")
+    chemical = pd.to_numeric(out.get("effluent_turbidity_chemical", out.get("clarifier_turbidity", empty)), errors="coerce")
+    out["effluent_turbidity_wq"] = water
+    out["effluent_turbidity_chemical"] = chemical
+    water_valid = water.where((water > 0) & ~water.isin([float("inf"), -float("inf")]))
+    chemical_valid = chemical.where((chemical > 0) & ~chemical.isin([float("inf"), -float("inf")]))
+    out["effluent_turbidity"] = water_valid.combine_first(chemical_valid)
+    out["clarifier_turbidity"] = out["effluent_turbidity"]
+    out["effluent_source"] = "missing"
+    out.loc[chemical_valid.notna(), "effluent_source"] = "chemical"
+    out.loc[water_valid.notna(), "effluent_source"] = "water_quality"
+    out["effluent_source_difference"] = (water - chemical).abs()
+    out["effluent_source_conflict"] = water_valid.notna() & chemical_valid.notna() & (out["effluent_source_difference"] > 0.01)
+    return out
 
 
 def load_flow(path: str) -> pd.DataFrame:
@@ -618,7 +641,8 @@ def align_training_samples(
     label = label.rename(columns={"timestamp": "target_time", "effluent_turbidity": "target_effluent_turbidity"})
 
     train = cleaned.rename(columns={"timestamp": "sample_time"}).merge(label, on="sample_time", how="inner")
-    train = train[TRAIN_COLUMNS].dropna(subset=["target_effluent_turbidity"])
+    provenance = [c for c in ("effluent_turbidity_wq", "effluent_turbidity_chemical", "effluent_source", "effluent_source_difference", "effluent_source_conflict") if c in train]
+    train = train[TRAIN_COLUMNS + provenance].dropna(subset=["target_effluent_turbidity"])
     return train, label_stats
 
 
@@ -851,6 +875,12 @@ def run_pipeline(
     merged = merged.sort_values("timestamp").reset_index(drop=True)
     if merged.empty:
         raise ValueError("各分钟级表没有重叠时段，无法合并，请检查数据时间范围")
+    # 统一出水浊度口径：水质表（tagd_bzdw/二期西出水浊度）优先，
+    # 投药表 cqczd2 在对应分钟缺失时补齐。两列原始来源均保留便于审计。
+    merged = reconcile_effluent_sources(merged)
+    conflicts = int(merged["effluent_source_conflict"].sum())
+    if conflicts:
+        warnings.append(f"两路出水浊度有 {conflicts} 个分钟相差超过 0.01 NTU；按水质优先取值，原值、来源及冲突标记均已保留，请核查源端。")
     step("分钟栅格交集合并", f"{merged['timestamp'].min()} ~ {merged['timestamp'].max()}，共 {len(merged)} 行")
 
     # 水温（日级，可选）：缺失时 raw_temperature 留空，模型训练时可不选该特征
@@ -906,7 +936,10 @@ def run_pipeline(
 
     # 标签侧单独清洗 effluent_turbidity（有效值/区间/卡值），再做 t+48 对齐。
     # 标签源用统一的 wq_all（合并表 + 旧分表并集），覆盖全时段，而非仅旧分表
-    train, label_stats = align_training_samples(cleaned, wq_all, lag_minutes, range_rules)
+    label_sources = reconcile_effluent_sources(wq_all.merge(
+        chemical[["timestamp", "effluent_turbidity_chemical"]], on="timestamp", how="outer"
+    ))
+    train, label_stats = align_training_samples(cleaned, label_sources, lag_minutes, range_rules)
     step(
         "标签清洗",
         f"标签侧剔除 {label_stats['total_removed']} 行：无效值 {label_stats['invalid_removed']}、"

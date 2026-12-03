@@ -16,7 +16,7 @@ class DosageRecommendationRequest(BaseModel):
     max_dosage: float = Field(60.0, gt=0, description="最大投药指标 kg/kt")
     dosage_step: float = Field(1.0, gt=0, description="搜索步长 kg/kt")
     safety_margin: float = Field(0.05, ge=0, description="安全裕度 NTU")
-    coagulant_concentration: float = Field(0.294, gt=0, description="PAC 药液浓度 kg/L，用于换算泵流量")
+    coagulant_concentration: float | None = Field(None, gt=0, description="PAC 药液浓度 kg/L；留空沿用系统配置")
 
     @model_validator(mode="after")
     def check_dosage_range(self) -> "DosageRecommendationRequest":

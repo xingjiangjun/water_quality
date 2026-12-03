@@ -1,0 +1,18 @@
+{
+  "video_dir": "D:/FlocVideos",
+  "output_dir": "D:/FlocFrames",
+  "camera_id": "CAM01",
+  "ffmpeg": "bin/ffmpeg.exe",
+  "ffprobe": "bin/ffprobe.exe",
+  "interval_seconds": 300,
+  "tail_margin_seconds": 2,
+  "poll_seconds": 10,
+  "stable_seconds": 60,
+  "expected_duration_seconds": 3600,
+  "duration_tolerance_seconds": 120,
+  "time_offset_seconds": 0,
+  "recursive": true,
+  "timeout_seconds": 120,
+  "retry_seconds": 60,
+  "min_free_gb": 2
+}

@@ -10,6 +10,8 @@ from app.api.v1 import (
     multimodal,
     pipeline,
     predictions,
+    runtime,
+    shadow,
     training,
     videos,
 )
@@ -26,3 +28,5 @@ api_router.include_router(videos.router)
 api_router.include_router(image_pipeline.router)
 api_router.include_router(training.router)
 api_router.include_router(model_status.router)
+api_router.include_router(runtime.router)
+api_router.include_router(shadow.router)

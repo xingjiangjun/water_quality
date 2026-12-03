@@ -6,8 +6,7 @@ from app.core.constants import EFFLUENT_LAG_MINUTES
 from app.ml import active_model, registry
 from app.schemas.common import ExplanationItem
 from app.schemas.prediction import TurbidityPredictionRequest, TurbidityPredictionResponse
-from app.services import history_service
-from app.services.mock_models import turbidity_model
+from app.services import history_service, runtime_service, turbidity_rules
 
 
 def predict_effluent_turbidity(request: TurbidityPredictionRequest) -> TurbidityPredictionResponse:
@@ -19,6 +18,8 @@ def predict_effluent_turbidity(request: TurbidityPredictionRequest) -> Turbidity
         "flow_rate": request.flow_rate,
         "coagulant_dosage_kg_per_kt": dosage_kg_per_kt,
     }
+    if request.current_effluent_turbidity is not None:
+        feature_values["clarifier_turbidity"] = request.current_effluent_turbidity
 
     active_id = active_model.get_active_experiment_id("turbidity_prediction")
     exp = registry.get_experiment(active_id) if active_id else None
@@ -30,7 +31,7 @@ def predict_effluent_turbidity(request: TurbidityPredictionRequest) -> Turbidity
 
     # 模型若用到历史特征（当前出水浊度、各窗口统计量），按采样时刻从历史表回填。
     # 真实部署时这些值来自实时数据库；原型阶段取自清洗产出的分钟级合并表。
-    needed = history_service.required_features(exp["features"])
+    needed = history_service.required_features(exp["features"]) - feature_values.keys()
     if needed:
         history = history_service.features_at(request.sample_time)
         if history is None:
@@ -53,6 +54,17 @@ def predict_effluent_turbidity(request: TurbidityPredictionRequest) -> Turbidity
         raise HTTPException(status_code=400, detail="激活的出水浊度模型加载失败，请重新激活")
 
     result = _build_result(trained, request, dosage_kg_per_kt)
+    # 影子运行：预测结果进入统一周期记录和全局报警；留存失败不阻断预测响应。
+    try:
+        runtime_service.ingest_prediction({
+            "sample_time": request.sample_time.isoformat(),
+            "predicted_turbidity": result["predicted_effluent_turbidity"],
+            "model_name": result["model_name"],
+            "source": "manual_prediction_api",
+            "input_snapshot": feature_values,
+        })
+    except Exception:  # noqa: BLE001
+        pass
     return TurbidityPredictionResponse(
         sample_time=request.sample_time,
         target_time=request.sample_time + timedelta(minutes=EFFLUENT_LAG_MINUTES),
@@ -64,11 +76,12 @@ def _build_result(trained: dict, request: TurbidityPredictionRequest, dosage: fl
     """点预测包装成完整响应：不确定区间用测试 RMSE，风险沿用规则，解释取重要特征。"""
     prediction = trained["prediction"]
     rmse = trained["rmse"]
-    risk_level = turbidity_model._risk_level(prediction, request.raw_ph, request.raw_temperature)
+    risk_level = turbidity_rules.risk_level(prediction, request.raw_ph, request.raw_temperature)
 
     label_map = {
         "raw_turbidity": "原水浊度", "raw_temperature": "原水温度", "raw_ph": "原水 pH",
         "flow_rate": "进水流量", "coagulant_dosage_kg_per_kt": "投药指标",
+        "clarifier_turbidity": "当前出水读数（辅助）",
     }
     explanation_items: list[ExplanationItem] = []
     importance = trained.get("feature_importance") or {}
@@ -77,10 +90,12 @@ def _build_result(trained: dict, request: TurbidityPredictionRequest, dosage: fl
             ExplanationItem(feature=feat, effect=f"{label_map.get(feat, feat)} 是该模型的主要影响因子")
         )
 
-    warnings = turbidity_model._input_warnings(
+    warnings = turbidity_rules.input_warnings(
         request.raw_turbidity, request.raw_temperature, request.raw_ph, dosage
     )
     warnings.insert(0, f"当前模型「{trained['model_name']}」，不确定区间基于测试集 RMSE")
+    if trained.get("input_mode_note"):
+        warnings.insert(0, trained["input_mode_note"])
 
     return {
         "predicted_effluent_turbidity": prediction,

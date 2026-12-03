@@ -30,8 +30,14 @@ def get_algorithms() -> list[dict]:
 def get_datasets() -> dict:
     """可用训练数据集（每个数据集自带特征目录）。"""
     ds = datasets.list_datasets()
-    # 兼容旧前端：仍提供顶层 feature_catalog（取第一个数据集的）
-    return {"datasets": ds, "feature_catalog": ds[0]["feature_catalog"] if ds else []}
+    # 兼容旧前端：顶层目录固定取表格预测集，而不是依赖数据集排列顺序。
+    catalog = next((item.get("feature_catalog", []) for item in ds
+                    if any(f.get("name") == "raw_turbidity" for f in item.get("feature_catalog", []))), None)
+    # 即使清洗流水线尚未生成 CSV，也返回稳定的默认特征目录，
+    # 让模型中心可以先展示配置并避免前端空白。
+    if not catalog:
+        catalog = datasets.FEATURE_CATALOG
+    return {"datasets": ds, "feature_catalog": catalog}
 
 
 @router.post("/experiments")

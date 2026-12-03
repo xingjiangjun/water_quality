@@ -8,6 +8,7 @@ export interface TurbidityPredictionRequest {
   raw_ph: number
   flow_rate: number
   coagulant_dosage_kg_per_kt: number
+  current_effluent_turbidity?: number | null
 }
 
 export interface TurbidityPredictionResponse {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
+import { formatBeijingTime } from '@/utils/time'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
 import { Delete, Download, Loading, UploadFilled, VideoPlay } from '@element-plus/icons-vue'
 import StatCard from '@/components/common/StatCard.vue'
@@ -176,7 +177,7 @@ function formatSize(bytes: number) {
 
 function formatRange(file: DataFileInfo) {
   if (!file.start || !file.end) return ''
-  return `${dayjs(file.start).format('YYYY-MM-DD HH:mm')} ~ ${dayjs(file.end).format('MM-DD HH:mm')}`
+  return `${formatBeijingTime(file.start, 'YYYY-MM-DD HH:mm')} ~ ${formatBeijingTime(file.end, 'MM-DD HH:mm')}`
 }
 
 const statCards = computed(() => {

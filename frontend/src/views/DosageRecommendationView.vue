@@ -7,6 +7,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import RiskTag from '@/components/common/RiskTag.vue'
 import { recommendDosage } from '@/api/dosage'
 import type { DosageRecommendationResponse } from '@/types/dosage'
+import { formatBeijingTime } from '@/utils/time'
 
 const form = reactive({
   sample_time: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
@@ -113,7 +114,7 @@ const curveOption = computed<EChartsOption>(() => {
 })
 
 function formatTime(value?: string) {
-  return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '--'
+  return formatBeijingTime(value)
 }
 </script>
 

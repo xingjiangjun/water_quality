@@ -8,6 +8,7 @@ import RiskTag from '@/components/common/RiskTag.vue'
 import { predictEffluentTurbidity } from '@/api/predictions'
 import { usePredictionStore } from '@/stores/prediction'
 import type { TurbidityPredictionResponse } from '@/types/prediction'
+import { formatBeijingTime } from '@/utils/time'
 
 const predictionStore = usePredictionStore()
 
@@ -21,12 +22,17 @@ const form = reactive({
 })
 
 const loading = ref(false)
+const useCurrentEffluent = ref(false)
+const currentEffluent = ref<number | undefined>(undefined)
 const result = ref<TurbidityPredictionResponse | null>(null)
 
 async function submit() {
   loading.value = true
   try {
-    result.value = await predictEffluentTurbidity({ ...form })
+    result.value = await predictEffluentTurbidity({
+      ...form,
+      current_effluent_turbidity: useCurrentEffluent.value ? (currentEffluent.value ?? null) : null
+    })
     predictionStore.addRecord(result.value)
   } catch {
     // 错误已由 http 拦截器统一提示
@@ -69,7 +75,7 @@ const gaugeOption = computed<EChartsOption>(() => {
 })
 
 function formatTime(value?: string) {
-  return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '--'
+  return formatBeijingTime(value)
 }
 </script>
 
@@ -116,6 +122,17 @@ function formatTime(value?: string) {
                 <template #suffix>kg/kt</template>
               </el-input-number>
             </el-form-item>
+            <el-form-item label="出水读数辅助">
+              <el-switch v-model="useCurrentEffluent" active-text="选填，不开启也可预测" />
+            </el-form-item>
+            <el-form-item v-if="useCurrentEffluent" label="当前出水读数">
+              <el-input-number v-model="currentEffluent" :min="0" :step="0.01" :precision="4" placeholder="可留空" style="width: 100%">
+                <template #suffix>NTU</template>
+              </el-input-number>
+            </el-form-item>
+            <el-alert v-if="useCurrentEffluent" type="info" :closable="false"
+              title="仅填写采样时刻实测的出水读数，不是48分钟后的出水值。留空仍使用原水与投药基础模型。"
+              class="form-hint" />
             <el-alert
               type="info"
               :closable="false"

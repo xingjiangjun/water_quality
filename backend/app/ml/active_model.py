@@ -16,6 +16,14 @@ from app.ml import registry
 
 ACTIVE_PATH = Path(__file__).resolve().parents[2] / "storage" / "models" / "active.json"
 
+# 训练中心和激活状态共用的任务键，避免 API 层自行维护一份不完整列表。
+TASK_FEATURES = (
+    "turbidity_prediction",
+    "dosage_forward",
+    "floc_assessment",
+    "multimodal",
+)
+
 # 加药推荐正向模型可用的特征（投药泵流量已折算为 kg/kt）
 PREDICTABLE_FEATURES = {
     "raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt",
@@ -29,7 +37,16 @@ def _forecast_features() -> set[str]:
     return PREDICTABLE_FEATURES | {"clarifier_turbidity"} | set(history_feature_names())
 
 
-FORECAST_FEATURES = _forecast_features()
+# 懒加载：避免模块导入时触发 pipeline_service，测试环境或冷启动时该服务可能未就绪
+_forecast_features_cache: set[str] | None = None
+_dosage_features_cache: set[str] | None = None
+
+
+def _get_forecast_features() -> set[str]:
+    global _forecast_features_cache
+    if _forecast_features_cache is None:
+        _forecast_features_cache = _forecast_features()
+    return _forecast_features_cache
 
 
 # 加药推荐可用的特征：即时水质投药 + 原水浊度历史（纯上游信息，运行时同样由
@@ -41,24 +58,35 @@ def _dosage_features() -> set[str]:
     return PREDICTABLE_FEATURES | {n for n in history_feature_names() if n.startswith("rawt_")}
 
 
-DOSAGE_FEATURES = _dosage_features()
+def _get_dosage_features() -> set[str]:
+    global _dosage_features_cache
+    if _dosage_features_cache is None:
+        _dosage_features_cache = _dosage_features()
+    return _dosage_features_cache
+
 
 # 矾花评估时可从图像提取的特征
 FLOC_FEATURES = {
     "floc_count", "floc_density", "coverage_ratio", "mean_area", "median_area",
     "p90_area", "p95_area", "mean_diameter", "large_floc_ratio",
     "brightness_mean", "brightness_std", "texture_entropy", "edge_density", "sharpness",
+    "image_day_index",
 }
 
 # 多模态评估时同时提供水质（表单）+ 矾花特征（图像）
 MULTIMODAL_FEATURES = PREDICTABLE_FEATURES | FLOC_FEATURES
 
-TASK_FEATURES = {
-    "turbidity_prediction": FORECAST_FEATURES,
-    "dosage_forward": DOSAGE_FEATURES,
-    "floc_assessment": FLOC_FEATURES,
-    "multimodal": MULTIMODAL_FEATURES,
-}
+
+def _get_task_features(task: str) -> set[str]:
+    if task == "turbidity_prediction":
+        return _get_forecast_features()
+    if task == "dosage_forward":
+        return _get_dosage_features()
+    if task == "floc_assessment":
+        return FLOC_FEATURES
+    if task == "multimodal":
+        return MULTIMODAL_FEATURES
+    return set()
 
 
 def _load() -> dict[str, str]:
@@ -82,7 +110,7 @@ def get_active_experiment_id(task: str = "turbidity_prediction") -> str | None:
 def check_activatable(experiment: dict[str, Any]) -> list[str]:
     """返回阻止激活的特征（该任务运行时拿不到的特征）；空列表表示可激活。"""
     task = experiment.get("target_task", "turbidity_prediction")
-    available = TASK_FEATURES.get(task, set())
+    available = _get_task_features(task)
     return [f for f in experiment["features"] if f not in available]
 
 
@@ -117,23 +145,30 @@ def clear_active(task: str = "turbidity_prediction") -> None:
 _model_cache: dict[str, Any] = {}
 
 
-def _predict(feature_values: dict[str, float], task: str) -> dict[str, Any] | None:
+def _load_model(experiment_id: str) -> Any | None:
+    """从缓存或磁盘加载模型产物；加载失败返回 None。"""
+    if experiment_id in _model_cache:
+        return _model_cache[experiment_id]
+    try:
+        model = registry.load_model(experiment_id)
+    except FileNotFoundError:
+        return None
+    _model_cache[experiment_id] = model
+    return model
+
+
+def _predict(feature_values: dict[str, float], task: str, experiment_id: str | None = None) -> dict[str, Any] | None:
     """用某任务激活的训练模型预测点值；无激活模型返回 None。"""
-    experiment_id = get_active_experiment_id(task)
+    experiment_id = experiment_id or get_active_experiment_id(task)
     if experiment_id is None:
         return None
     experiment = registry.get_experiment(experiment_id)
     if experiment is None:
         return None
 
-    if experiment_id in _model_cache:
-        model = _model_cache[experiment_id]
-    else:
-        try:
-            model = registry.load_model(experiment_id)
-        except FileNotFoundError:
-            return None
-        _model_cache[experiment_id] = model
+    model = _load_model(experiment_id)
+    if model is None:
+        return None
 
     import pandas as pd
 
@@ -161,7 +196,29 @@ def _predict(feature_values: dict[str, float], task: str) -> dict[str, Any] | No
 
 
 def predict_turbidity(feature_values: dict[str, float]) -> dict[str, Any] | None:
-    return _predict(feature_values, "turbidity_prediction")
+    # 基础模型始终可独立预测；显式提供当前读数时才尝试关联的辅助模型。
+    exp_id = get_active_experiment_id("turbidity_prediction")
+    exp = registry.get_experiment(exp_id) if exp_id else None
+    auxiliary_id = (exp or {}).get("auxiliary_experiment_id")
+    note = "使用原水与投药基础模型；无需当前出水读数或历史记录"
+    if auxiliary_id and feature_values.get("clarifier_turbidity") is not None:
+        import logging
+        try:
+            auxiliary = registry.get_experiment(auxiliary_id)
+            if auxiliary and all(feature_values.get(f) is not None for f in auxiliary["features"]):
+                result = _predict(feature_values, "turbidity_prediction", auxiliary_id)
+                if result is not None:
+                    result["input_mode_note"] = "已使用您填写的当前出水读数辅助预测"
+                    return result
+        except Exception:
+            logging.getLogger(__name__).exception("辅助模型不可用，回退基础模型")
+        note = "辅助模型不可用，已使用原水与投药基础模型完成预测"
+    elif feature_values.get("clarifier_turbidity") is not None and exp and set(exp["features"]) <= PREDICTABLE_FEATURES:
+        note = "当前模型未关联辅助模型，本次仅使用原水与投药数据"
+    result = _predict(feature_values, "turbidity_prediction")
+    if result is not None and exp and set(exp["features"]) <= PREDICTABLE_FEATURES:
+        result["input_mode_note"] = note
+    return result
 
 
 def predict_dosage_forward(feature_values: dict[str, float]) -> dict[str, Any] | None:
@@ -171,7 +228,7 @@ def predict_dosage_forward(feature_values: dict[str, float]) -> dict[str, Any] |
 
 def predict_turbidity_batch(
     rows: list[dict[str, float | None]],
-) -> tuple[list[float] | None, dict[str, Any] | None]:
+) -> tuple[list[float | None] | None, dict[str, Any] | None]:
     """批量出水浊度预测：用激活的 turbidity_prediction 模型一次性预测多行。
 
     无激活模型时返回 (None, None)，调用方据此决定不绘制预测线。"""
@@ -183,14 +240,9 @@ def predict_turbidity_batch(
     if experiment is None:
         return None, None
 
-    if experiment_id in _model_cache:
-        model = _model_cache[experiment_id]
-    else:
-        try:
-            model = registry.load_model(experiment_id)
-        except FileNotFoundError:
-            return None, None
-        _model_cache[experiment_id] = model
+    model = _load_model(experiment_id)
+    if model is None:
+        return None, None
 
     import pandas as pd
 
@@ -198,15 +250,32 @@ def predict_turbidity_batch(
 
     algo = get_algorithm(experiment["algorithm"])
     features = experiment["features"]
-    frame = pd.DataFrame([{f: r.get(f) for f in features} for r in rows])
-    preds = algo.predict(model, frame)
+    # 批量数据可能包含历史特征尚未预热的早期行。逐行过滤后再预测，不能让
+    # None 触发 Pandas object dtype 并把整个看板接口打成 500。
+    valid_indices = [
+        i
+        for i, row in enumerate(rows)
+        if all(row.get(f) is not None and not pd.isna(row.get(f)) for f in features)
+    ]
+    values: list[float | None] = [None] * len(rows)
+    if not valid_indices:
+        return values, None
+    frame = pd.DataFrame(
+        [{f: float(rows[i][f]) for f in features} for i in valid_indices],
+        columns=features,
+    )
+    preds = list(algo.predict(model, frame))
     residual_base = experiment.get("residual_base")
     if residual_base:  # 残差模型：加回基准值还原成绝对浊度
-        bases = [r.get(residual_base) for r in rows]
-        if any(b is None for b in bases):
-            return None, None
-        preds = [p + float(b) for p, b in zip(preds, bases)]
-    values = [round(max(0.01, float(p)), 3) for p in preds]
+        for j, i in enumerate(valid_indices):
+            base = rows[i].get(residual_base)
+            if base is not None and not pd.isna(base):
+                preds[j] += float(base)
+            else:
+                preds[j] = None
+    for j, i in enumerate(valid_indices):
+        if preds[j] is not None:
+            values[i] = round(max(0.01, float(preds[j])), 3)
     info = {"model_name": experiment["name"], "experiment_id": experiment_id}
     return values, info
 

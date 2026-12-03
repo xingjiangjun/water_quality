@@ -9,6 +9,8 @@
 绕开投药量、使剂量搜索失效，所以推荐这边只用投药量上游的特征单独训练。
 """
 
+import math
+
 from app.ml import active_model
 from app.schemas.common import ExplanationItem
 from app.schemas.dosage import CandidatePoint
@@ -68,9 +70,12 @@ def recommend_dosage(
     raw_turbidity: float, raw_temperature: float, raw_ph: float, flow_rate: float,
     target_effluent_turbidity: float, min_dosage: float, max_dosage: float,
     dosage_step: float, safety_margin: float, model_name: str,
+    user_max_dosage: float | None = None,
     trained_dose_range: dict[str, float] | None = None,
     context: dict[str, float] | None = None,
 ) -> dict:
+    # 保存操作员原始上限，域约束裁剪后 max_dosage 会变小，risk_level 须对照原始上限
+    _user_max = user_max_dosage if user_max_dosage is not None else max_dosage
     # 域约束：把搜索区间收进模型训练见过的剂量范围（P5~P95）。
     # 历史上从未运行到的剂量属于外推，模型在那里的预测没有数据支撑，
     # 直接推荐会给出看似省药、实则无依据的结果。
@@ -91,14 +96,17 @@ def recommend_dosage(
     recommended: float | None = None
     recommended_prediction: float | None = None
 
-    dose = min_dosage
-    while dose <= max_dosage + 1e-9:
+    # 用步数循环而非累加浮点，避免 step=0.1 时 100 步后浮点误差导致多扫/少扫一格
+    steps = math.ceil((max_dosage - min_dosage) / dosage_step)
+    for i in range(steps + 1):
+        dose = round(min_dosage + i * dosage_step, 10)
+        if dose > max_dosage + 1e-9:
+            break
         prediction = _forward(raw_turbidity, raw_temperature, raw_ph, flow_rate, dose, context)
         candidate_curve.append(CandidatePoint(dosage=round(dose, 3), predicted_effluent_turbidity=prediction))
         if recommended is None and prediction <= target_effluent_turbidity - safety_margin:
             recommended = round(dose, 3)
             recommended_prediction = prediction
-        dose += dosage_step
 
     # 投药敏感性：整条候选曲线的预测极差；过小则模型对投药量不敏感，推荐不可靠
     preds = [c.predicted_effluent_turbidity for c in candidate_curve]
@@ -122,7 +130,7 @@ def recommend_dosage(
             "message": domain_note + message + ("" if dose_sensitive else INSENSITIVE_NOTE) + ADVISORY_MESSAGE,
         }
 
-    risk_level = "low" if recommended < max_dosage * 0.9 else "medium"
+    risk_level = "low" if recommended < _user_max * 0.9 else "medium"
     return {
         "recommended_dosage": recommended,
         "predicted_effluent_turbidity": recommended_prediction,

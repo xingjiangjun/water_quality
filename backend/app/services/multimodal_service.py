@@ -52,7 +52,8 @@ async def predict_multimodal(
         "coagulant_dosage_kg_per_kt": coagulant_dosage_kg_per_kt,
         **feats,
     }
-    trained = active_model.predict_multimodal(feature_values)
+    quality_ok = quality["quality_passed"]
+    trained = active_model.predict_multimodal(feature_values) if quality_ok else {"prediction": None, "rmse": 0, "model_name": "未执行：图片质量不足"}
     if trained is None:
         raise HTTPException(
             status_code=400,
@@ -67,8 +68,9 @@ async def predict_multimodal(
         sample_time=sample_time,
         image_time=image_time,
         target_time=sample_time + timedelta(minutes=EFFLUENT_LAG_MINUTES),
-        predicted_effluent_turbidity=predicted if quality_ok else 0.0,
-        uncertainty_range=(round(max(0.0, predicted - rmse), 3), round(predicted + rmse, 3)),
+        predicted_effluent_turbidity=predicted if quality_ok else None,
+        prediction_status="ok" if quality_ok else "invalid_image",
+        uncertainty_range=(round(max(0.0, predicted - rmse), 3), round(predicted + rmse, 3)) if quality_ok else None,
         risk_level=_risk_from_turbidity(predicted) if quality_ok else "unknown",
         image_quality_score=quality["quality_score"],
         floc_state=_floc_state(feats, quality_ok),

@@ -646,8 +646,8 @@ def start_batch_extract(
 
 
 def frame_file_path(video_id: str, file_name: str) -> Path:
-    # 防路径穿越：仅允许 frame_XXXXX[_时间戳].jpg 形式的文件名
-    if not re.fullmatch(r"frame_\d{5}(_\d{8}T\d{6})?\.jpg", file_name):
+    # 防路径穿越：兼容历史抽帧名及离线现场抽帧的稳定 upload_id 文件名。
+    if not re.fullmatch(r"(?:frame_\d{5}(?:_\d{8}T\d{6})?|field_[a-f0-9]{32})\.jpg", file_name):
         raise FileNotFoundError("非法的帧文件名")
     path = FRAMES_DIR / video_id / file_name
     if not path.exists():

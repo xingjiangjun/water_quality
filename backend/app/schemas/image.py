@@ -18,7 +18,8 @@ class FlocImageAssessmentResponse(BaseModel):
     target_time: datetime  # = image_time + 24 min（图像到出水的滞后）
     image_quality_score: float
     floc_state: str
-    predicted_effluent_turbidity: float
+    predicted_effluent_turbidity: float | None
+    prediction_status: str = "ok"
     risk_level: RiskLevel
     features: FlocImageFeatures
     model_name: str

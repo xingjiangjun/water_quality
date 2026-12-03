@@ -84,6 +84,18 @@ _IMAGE_FEATURES: list[dict[str, Any]] = [
     ]
 ]
 
+_IMAGE_TIME_FEATURES: list[dict[str, Any]] = [
+    {
+        "name": "image_day_index",
+        "label": "图像时间趋势",
+        "unit": "天",
+        "default": True,
+        "group": "context",
+        "required": False,
+        "reason": "补偿采集周期中的季节与设备漂移",
+    },
+]
+
 # 多模态特征 = 水质投药（取表格的前 5 个建议特征）+ 矾花特征
 _MULTIMODAL_FEATURES = [
     f for f in _TABULAR_FEATURES if f["name"] in
@@ -154,6 +166,26 @@ _FORECAST_FEATURES = _FORECAST_INSTANT + _history_features()
 # csv_name 缺省等于 key；两个配置可共用同一份 CSV，只是特征目录与目标任务不同。
 # residual_base 非空时训练目标改为 (标签 − 该列)，预测时再加回，即“持值 + 学习修正”。
 DATASET_CONFIGS: dict[str, dict[str, Any]] = {
+    "train_turbidity_snapshot5": {
+        "title": "出水浊度：5项原水投药输入（无需出水读数或历史）",
+        "split_purge_minutes": 48,
+        "csv_name": "train_tabular_forward",
+        "time_column": "sample_time",
+        "feature_catalog": _FORECAST_INSTANT[:5],
+        "target_task": "turbidity_prediction",
+    },
+    "train_turbidity_snapshot6": {
+        "title": "出水浊度：当前出水读数辅助模型（配合5项基础模型）",
+        "split_purge_minutes": 48,
+        "csv_name": "train_tabular_forward",
+        "time_column": "sample_time",
+        "feature_catalog": _FORECAST_INSTANT[:5] + [{
+            "name": "clarifier_turbidity", "label": "当前出水读数（辅助）",
+            "unit": "NTU", "default": True, "required": False,
+            "group": "context", "reason": "同一时刻另一批水的出水状态，不是未来标签",
+        }],
+        "target_task": "turbidity_prediction",
+    },
     "train_turbidity_forecast": {
         "title": "出水浊度预测训练集（水质 + 投药 + 历史 → t+48min 出水浊度）",
         "csv_name": "train_tabular_forward",
@@ -167,11 +199,16 @@ DATASET_CONFIGS: dict[str, dict[str, Any]] = {
         "time_column": "sample_time",
         "feature_catalog": _TABULAR_FEATURES + _dosage_history_features(),
         "target_task": "dosage_forward",
+        # 当前出水是推荐时可获得的系统状态。学习未来 48 min 的变化量比直接拟合
+        # 绝对浊度更能跨季节泛化，同时候选剂量仍是唯一随搜索变化的控制量。
+        "residual_base": "effluent_turbidity_t",
+        # 仪表/单位异常会产生 0 或数百 kg/kt 的剂量值，裁掉两端各 1%。
+        "quantile_filters": {"coagulant_dosage_kg_per_kt": (0.01, 0.99)},
     },
     "train_image_forward": {
         "title": "图像正向训练集（矾花特征 → 出水浊度）",
         "time_column": "image_time",
-        "feature_catalog": _IMAGE_FEATURES,
+        "feature_catalog": _IMAGE_FEATURES + _IMAGE_TIME_FEATURES,
         "target_task": "floc_assessment",
     },
     "train_multimodal": {
@@ -243,6 +280,12 @@ def load_dataset(
     if end_time:
         df = df[df[tcol] <= pd.to_datetime(end_time)]
 
+    # 图像时间趋势是由样本时间确定的上下文特征，训练 CSV 无需物化该列。
+    if "image_day_index" in features and "image_day_index" not in df.columns:
+        df["image_day_index"] = (
+            df[tcol] - pd.Timestamp("2025-01-01")
+        ).dt.total_seconds() / 86400.0
+
     missing_features = [f for f in features if f not in df.columns]
     if missing_features:
         raise ValueError(f"数据集缺少特征列：{'、'.join(missing_features)}")
@@ -261,6 +304,13 @@ def load_dataset(
     before = len(df)
     df = df.dropna(subset=required)
     df = df[df[TARGET_COLUMN] > 0].reset_index(drop=True)
+
+    # 按当前选定时间范围计算分位点，避免极端剂量污染模型和推荐搜索域。
+    for column, (lower_q, upper_q) in cfg.get("quantile_filters", {}).items():
+        if column not in df.columns:
+            continue
+        lower, upper = df[column].quantile([lower_q, upper_q])
+        df = df[df[column].between(lower, upper)].reset_index(drop=True)
     dropped = before - len(df)
 
     if len(df) < 20:
@@ -285,6 +335,7 @@ def time_split(
     train_ratio: float,
     time_column: str,
     residual_base: str | None = None,
+    purge_minutes: int = 0,
 ) -> dict[str, Any]:
     """按时间顺序切分：前 train_ratio 训练，其余测试（不打乱，避免未来信息泄漏）。
 
@@ -294,6 +345,10 @@ def time_split(
     cut = int(n * train_ratio)
     cut = max(10, min(cut, n - 5))
     train_df, test_df = df.iloc[:cut], df.iloc[cut:]
+    if purge_minutes:
+        train_df = train_df[train_df[time_column] < test_df[time_column].iloc[0] - pd.Timedelta(minutes=purge_minutes)]
+        if len(train_df) < 10:
+            raise ValueError("隔离预测时滞后训练样本不足")
     return {
         "X_train": train_df[features],
         "y_train": train_df[TARGET_COLUMN],

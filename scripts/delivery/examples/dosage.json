@@ -1,0 +1,13 @@
+{
+  "sample_time": "2026-11-18T11:02:00+08:00",
+  "raw_turbidity": 6.5,
+  "raw_temperature": 27.0,
+  "raw_ph": 7.9,
+  "flow_rate": 1626.0,
+  "target_effluent_turbidity": 0.3,
+  "min_dosage": 5.0,
+  "max_dosage": 60.0,
+  "dosage_step": 1.0,
+  "safety_margin": 0.05,
+  "coagulant_concentration": 0.294
+}

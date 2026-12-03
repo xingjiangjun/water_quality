@@ -78,7 +78,7 @@ export interface Experiment {
   data: ExperimentData
   train_metrics: Metrics
   test_metrics: Metrics
-  cv_metrics: Metrics | null
+  cv_metrics: Metrics | { skipped: true; reason: string } | null
   deployed_on_full_data?: boolean
   /** 该实验服务的任务：出水浊度预测 / 加药推荐 / 矾花评估 / 多模态 */
   target_task: string

@@ -8,6 +8,7 @@ import RiskTag from '@/components/common/RiskTag.vue'
 import LagFlowDiagram from '@/components/common/LagFlowDiagram.vue'
 import { predictMultimodal } from '@/api/multimodal'
 import type { MultimodalPredictionResponse } from '@/types/multimodal'
+import { formatBeijingTime } from '@/utils/time'
 
 const form = reactive({
   sample_time: dayjs().format('YYYY-MM-DDTHH:mm:ss'),
@@ -51,7 +52,7 @@ async function submit() {
 }
 
 function formatTime(value?: string) {
-  return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '--'
+  return formatBeijingTime(value)
 }
 </script>
 
@@ -144,13 +145,14 @@ function formatTime(value?: string) {
           <div class="glass-card is-static result-main">
             <h3 class="card-title">预测结果</h3>
             <div class="big-value">
-              <span class="metric-value">{{ result.predicted_effluent_turbidity.toFixed(3) }}</span>
+              <span class="metric-value">{{ result.predicted_effluent_turbidity?.toFixed(3) ?? '暂无有效预测' }}</span>
               <span class="big-unit">NTU</span>
               <RiskTag :risk="result.risk_level" />
             </div>
             <div class="meta-row">
               <span class="meta-label">不确定区间</span>
-              <span>{{ result.uncertainty_range[0].toFixed(2) }} ~ {{ result.uncertainty_range[1].toFixed(2) }} NTU</span>
+              <span v-if="result.uncertainty_range">{{ result.uncertainty_range[0].toFixed(2) }} ~ {{ result.uncertainty_range[1].toFixed(2) }} NTU</span>
+              <span v-else>暂无有效区间</span>
             </div>
             <div class="meta-row">
               <span class="meta-label">目标时刻 t + 48 min</span>

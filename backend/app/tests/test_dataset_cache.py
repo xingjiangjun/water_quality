@@ -68,3 +68,53 @@ def test_no_active_model_means_no_prediction_line(tmp_path, monkeypatch):
     # 无激活模型：预测列留空，看板据此不绘预测线
     assert all(r.predicted_effluent_turbidity is None for r in records)
     assert dataset_service._real_prediction_source is None
+
+
+def test_model_rename_updates_dashboard_without_repredicting(tmp_path, monkeypatch):
+    processed = tmp_path / "merged_sensor.csv"
+    _write_processed(processed)
+    monkeypatch.setattr(dataset_service, "PROCESSED_SENSOR_PATH", processed)
+    monkeypatch.setattr(active_model, "get_active_experiment_id", lambda task="turbidity_prediction": "exp")
+    experiment = {"name": "旧名称（无需出水读数）", "features": ["raw_turbidity"]}
+    monkeypatch.setattr(dataset_service.registry, "get_experiment", lambda _: experiment)
+    calls = []
+
+    def batch(rows):
+        calls.append(True)
+        return [0.2] * len(rows), {"model_name": experiment["name"]}
+
+    monkeypatch.setattr(active_model, "predict_turbidity_batch", batch)
+    first = dataset_service.get_sensor_records(limit=1)
+    assert first.prediction_source == experiment["name"]
+    experiment["name"] = "出水浊度-LightGBM"
+    second = dataset_service.get_sensor_records(limit=1)
+    assert second.prediction_source == "出水浊度-LightGBM"
+    assert len(calls) == 1
+    assert second.records[0].predicted_effluent_turbidity == first.records[0].predicted_effluent_turbidity
+
+
+def test_batch_prediction_skips_rows_with_missing_history(monkeypatch):
+    from app.ml import active_model
+
+    class Algo:
+        def predict(self, _model, frame):
+            assert frame.dtypes.astype(str).eq("float64").all()
+            return [0.1] * len(frame)
+
+    monkeypatch.setattr(active_model, "get_active_experiment_id", lambda task="turbidity_prediction": "exp")
+    monkeypatch.setattr(active_model.registry, "get_experiment", lambda _eid: {
+        "experiment_id": "exp", "name": "测试模型", "algorithm": "test",
+        "features": ["raw_turbidity", "effluent_turbidity_t"],
+    })
+    monkeypatch.setattr(active_model, "_load_model", lambda _eid: object())
+    import app.ml.algorithms as algorithms
+
+    monkeypatch.setattr(algorithms, "get_algorithm", lambda _name: Algo())
+
+    values, info = active_model.predict_turbidity_batch([
+        {"raw_turbidity": 1.0, "effluent_turbidity_t": None},
+        {"raw_turbidity": 2.0, "effluent_turbidity_t": 0.2},
+    ])
+
+    assert values == [None, 0.1]
+    assert info["experiment_id"] == "exp"

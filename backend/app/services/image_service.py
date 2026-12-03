@@ -66,6 +66,10 @@ async def assess_floc_image(
     try:
         feats = floc_features.extract_features(save_path)
         quality = frame_quality.assess_frame(save_path)
+        # 与训练集保持同一时间基准；该特征只反映采集周期漂移，不需要实时水质数据。
+        feats["image_day_index"] = (
+            (image_time - datetime(2025, 1, 1, tzinfo=image_time.tzinfo)).total_seconds() / 86400.0
+        )
     except Exception as exc:  # noqa: BLE001 个别坏图
         raise HTTPException(status_code=400, detail=f"图像无法解析或提取特征：{exc}") from exc
 
@@ -79,13 +83,14 @@ async def assess_floc_image(
     floc_state = _floc_state(feats, quality_ok)
 
     # 用激活的矾花模型预测出水浊度；未激活则只给特征与状态判断
-    trained = active_model.predict_floc(feats)
+    trained = active_model.predict_floc(feats) if quality_ok else {"prediction": None, "model_name": "未执行：图片质量不足"}
     if trained is None:
         return FlocImageAssessmentResponse(
             image_id=image_id, image_time=image_time, target_time=target_time,
             image_quality_score=quality["quality_score"],
             floc_state=floc_state,
-            predicted_effluent_turbidity=0.0,
+            predicted_effluent_turbidity=None,
+            prediction_status="model_unavailable",
             risk_level="unknown",
             features=schema_features,
             model_name="未激活模型",
@@ -97,7 +102,8 @@ async def assess_floc_image(
         image_id=image_id, image_time=image_time, target_time=target_time,
         image_quality_score=quality["quality_score"],
         floc_state=floc_state,
-        predicted_effluent_turbidity=predicted if quality_ok else 0.0,
+        predicted_effluent_turbidity=predicted if quality_ok else None,
+        prediction_status="ok" if quality_ok else "invalid_image",
         risk_level=_risk_from_turbidity(predicted) if quality_ok else "unknown",
         features=schema_features,
         model_name=trained["model_name"],

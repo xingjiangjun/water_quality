@@ -16,12 +16,13 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from app.services import floc_features, video_service
+from app.services import floc_features, time_alignment, video_service
 
 PROCESSED_DIR = Path("storage/processed")
 MERGED_PATH = PROCESSED_DIR / "merged_sensor.csv"
 TRAIN_IMAGE_PATH = PROCESSED_DIR / "train_image_forward.csv"
 LAST_RUN_PATH = PROCESSED_DIR / "image_last_run.json"
+ALIGNMENT_AUDIT_PATH = PROCESSED_DIR / "image_alignment_audit.csv"
 
 FEATURE_COLUMNS = [
     "floc_count", "floc_density", "coverage_ratio", "mean_area", "median_area",
@@ -30,8 +31,8 @@ FEATURE_COLUMNS = [
 ]
 
 
-def _load_effluent_lookup() -> dict:
-    """构建 {分钟时间戳: 出水浊度} 查找表（图像模型的标签来源）。
+def _load_effluent_series() -> list[dict[str, Any]]:
+    """加载出水浊度真实采样点，保留同一时刻的冲突供严格匹配识别。
 
     出水浊度在水质表（water_quality）里，与投药量/流量/加药指标无关——
     所以优先直接从水质表构建，缺投药量等表也能做矾花预测。
@@ -50,24 +51,27 @@ def _load_effluent_lookup() -> dict:
     elif MERGED_PATH.exists():
         df = pd.read_csv(MERGED_PATH, usecols=["timestamp", "effluent_turbidity"], parse_dates=["timestamp"])
     else:
-        return {}
+        return []
 
     # 与表格标签侧同一套清洗：有效值 + 区间(默认 0.07~1.5) + 卡值，
     # 保证矾花模型与出水浊度模型的标签口径一致（此前仅做了去空 + >0）
     cleaned, _stats = pipeline_service.clean_label_effluent(df[["timestamp", "effluent_turbidity"]])
-    cleaned["k"] = pd.to_datetime(cleaned["timestamp"]).dt.floor("min")
-    # 同一分钟多条取均值
-    return cleaned.groupby("k")["effluent_turbidity"].mean().to_dict()
+    return time_alignment.prepare_series(
+        cleaned,
+        time_column="timestamp",
+        value_columns=["effluent_turbidity"],
+    )
 
 
 def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | None" = None) -> dict[str, Any]:
-    lookup = _load_effluent_lookup()
-    if not lookup:
+    effluent_series = _load_effluent_series()
+    if not effluent_series:
         raise ValueError("缺少出水浊度数据：请上传水质表（含二期西出水浊度），或先运行表格数据清洗流水线")
 
     videos = video_service.list_videos()
     n_videos = len(videos)
-    rows: list[dict[str, Any]] = []
+    candidates: list[dict[str, Any]] = []
+    frame_sets: list[tuple[Path, list[dict[str, Any]]]] = []
     total_frames = total_passed = extracted = labeled = 0
     failed_labels: dict[str, int] = {}
 
@@ -77,6 +81,7 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
         if not frames_path.exists():
             continue
         frames = json.loads(frames_path.read_text())
+        frame_sets.append((frames_path, frames))
         changed = False
         for fr in frames:
             total_frames += 1
@@ -96,28 +101,68 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
                     changed = True
                 except Exception:  # noqa: BLE001 个别坏图不阻断整体
                     continue
-            # 滞后对齐：帧时刻 τ → τ + 24 min 出水浊度
-            key = pd.Timestamp(fr["target_time"]).floor("min")
-            label = lookup.get(key)
-            if label is not None:
-                labeled += 1
-                rows.append({
-                    "image_id": fr["image_id"],
-                    "image_time": fr["image_time"],
-                    "target_time": fr["target_time"],
-                    "camera_id": fr.get("camera_id"),
-                    **fr["features"],
-                    "target_effluent_turbidity": round(float(label), 4),
-                })
+            candidates.append({
+                "request_id": f"{vid}/{fr['image_id']}",
+                "desired_time": fr["target_time"],
+                "frame": fr,
+            })
         if changed:
             frames_path.write_text(json.dumps(frames, ensure_ascii=False, indent=2))
         if progress_callback:
             progress_callback(vi + 1, n_videos, f"已处理 {vi + 1}/{n_videos} 个视频，提特征 {extracted}、对齐 {labeled}")
 
+    matches = time_alignment.match_requests(candidates, effluent_series)
+    candidate_by_id = {item["request_id"]: item for item in candidates}
+    rows: list[dict[str, Any]] = []
+    audit_rows: list[dict[str, Any]] = []
+    alignment_counts: dict[str, int] = {}
+    for match in matches:
+        candidate = candidate_by_id[match["request_id"]]
+        fr = candidate["frame"]
+        status = match["status"]
+        alignment_counts[status] = alignment_counts.get(status, 0) + 1
+        matched_time = match["matched_time"]
+        audit = {
+            "request_id": match["request_id"],
+            "image_id": fr["image_id"],
+            "image_time": fr["image_time"],
+            "desired_target_time": str(match["desired_time"]),
+            "matched_target_time": str(matched_time) if matched_time is not None else None,
+            "label_delta_seconds": match["delta_seconds"],
+            "alignment_status": status,
+            "alignment_rule_version": match["rule_version"],
+        }
+        audit_rows.append(audit)
+        fr["label_alignment"] = audit
+        if status != "matched":
+            continue
+        label = match["values"]["effluent_turbidity"]
+        labeled += 1
+        rows.append({
+            "image_id": fr["image_id"],
+            "image_time": fr["image_time"],
+            "target_time": fr["target_time"],
+            "matched_target_time": audit["matched_target_time"],
+            "label_delta_seconds": audit["label_delta_seconds"],
+            "alignment_rule_version": audit["alignment_rule_version"],
+            "camera_id": fr.get("camera_id"),
+            **fr["features"],
+            "target_effluent_turbidity": round(float(label), 4),
+        })
+
+    # 对齐审计也写回帧元数据；原图像文件不做任何修改。
+    for frames_path, frames in frame_sets:
+        frames_path.write_text(json.dumps(frames, ensure_ascii=False, indent=2))
+
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    columns = ["image_id", "image_time", "target_time", "camera_id", *FEATURE_COLUMNS, "target_effluent_turbidity"]
+    columns = [
+        "image_id", "image_time", "target_time", "matched_target_time",
+        "label_delta_seconds", "alignment_rule_version", "camera_id",
+        *FEATURE_COLUMNS, "target_effluent_turbidity",
+    ]
     df = pd.DataFrame(rows, columns=columns)
     df.to_csv(TRAIN_IMAGE_PATH, index=False)
+    pd.DataFrame(audit_rows).to_csv(ALIGNMENT_AUDIT_PATH, index=False)
 
     # 顺带生成多模态训练集（图像样本 + t = τ-24 时刻的水质投药）
     multimodal = _build_multimodal(df)
@@ -130,8 +175,11 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
             "screening_breakdown": failed_labels,
             "passed_frames": total_passed,
             "extracted_features": extracted,
-            "unlabeled": total_passed - labeled,  # 合格但无 τ+24min 出水浊度
+            "unlabeled": len(candidates) - labeled,
             "labeled_samples": labeled,
+            "alignment_counts": alignment_counts,
+            "alignment_rule_version": time_alignment.ALIGNMENT_RULE_VERSION,
+            "alignment_max_delta_seconds": time_alignment.MAX_ALIGNMENT_SECONDS,
             "train_rows": int(len(df)),
             "label_start": str(df["target_time"].min()) if len(df) else None,
             "label_end": str(df["target_time"].max()) if len(df) else None,
@@ -140,6 +188,7 @@ def build_image_dataset(progress_callback: "Callable[[int, int, str], None] | No
         },
         "feature_columns": FEATURE_COLUMNS,
         "output": str(TRAIN_IMAGE_PATH),
+        "alignment_audit": str(ALIGNMENT_AUDIT_PATH),
     }
     LAST_RUN_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2))
     return report
@@ -151,23 +200,46 @@ TRAIN_MULTIMODAL_PATH = PROCESSED_DIR / "train_multimodal.csv"
 
 
 def _build_multimodal(image_df: pd.DataFrame) -> int:
-    """图像样本 + 基准时刻 t=τ-24 的水质投药 → train_multimodal.csv。需 merged_sensor。"""
+    """图像样本 + t=τ-24 水质投药，按同一严格最近邻规则生成多模态集。"""
     if image_df.empty or not MERGED_PATH.exists():
         return 0
     merged = pd.read_csv(MERGED_PATH, parse_dates=["timestamp"])
-    merged["k"] = merged["timestamp"].dt.floor("min")
-    sensor = merged.dropna(subset=SENSOR_FEATURES).drop_duplicates("k").set_index("k")[SENSOR_FEATURES]
+    sensor_series = time_alignment.prepare_series(
+        merged.dropna(subset=SENSOR_FEATURES),
+        time_column="timestamp",
+        value_columns=SENSOR_FEATURES,
+    )
 
     img = image_df.copy()
     img["base_time"] = pd.to_datetime(img["image_time"]) - pd.Timedelta(minutes=24)
-    img["k"] = img["base_time"].dt.floor("min")
-    joined = img.join(sensor, on="k", how="inner")
+    requests = [
+        {"request_id": str(index), "desired_time": row["base_time"]}
+        for index, row in img.iterrows()
+    ]
+    matches = time_alignment.match_requests(requests, sensor_series)
+    joined_rows: list[dict[str, Any]] = []
+    for match in matches:
+        if match["status"] != "matched":
+            continue
+        row = img.loc[int(match["request_id"])].to_dict()
+        row.update(match["values"])
+        row.update(
+            matched_base_time=str(match["matched_time"]),
+            sensor_delta_seconds=match["delta_seconds"],
+            sensor_alignment_rule_version=match["rule_version"],
+        )
+        joined_rows.append(row)
+    joined = pd.DataFrame(joined_rows)
     if joined.empty:
         TRAIN_MULTIMODAL_PATH.unlink(missing_ok=True)
         return 0
 
     cols = (
-        ["base_time", "image_time", "target_time", "image_id"]
+        [
+            "base_time", "matched_base_time", "sensor_delta_seconds",
+            "sensor_alignment_rule_version", "image_time", "target_time",
+            "matched_target_time", "label_delta_seconds", "alignment_rule_version", "image_id",
+        ]
         + SENSOR_FEATURES + FEATURE_COLUMNS + ["target_effluent_turbidity"]
     )
     joined[cols].to_csv(TRAIN_MULTIMODAL_PATH, index=False)

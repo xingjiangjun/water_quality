@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { fetchMockSensorRecords } from '@/api/datasets'
 import type { SensorRecord } from '@/types/dataset'
+import { formatBeijingTime } from '@/utils/time'
 
 const sensorRecords = ref<SensorRecord[]>([])
 const dataSource = ref('mock')
@@ -20,7 +20,7 @@ onMounted(async () => {
 })
 
 function formatTime(value: string) {
-  return dayjs(value).format('MM-DD HH:mm')
+  return formatBeijingTime(value, 'MM-DD HH:mm')
 }
 
 function mockAction(name: string) {

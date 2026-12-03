@@ -8,6 +8,19 @@ from app.services import pipeline_service
 client = TestClient(app)
 
 
+def test_effluent_sources_preserve_conflict_and_prefer_water():
+    source = pd.DataFrame({"effluent_turbidity": [0.2473958, None, 0.0, 5.0], "clarifier_turbidity": [5.0, 0.22, 0.23, 0.24]})
+    result = pipeline_service.reconcile_effluent_sources(source)
+    assert result.effluent_turbidity.tolist() == [0.2473958, 0.22, 0.23, 5.0]
+    assert result.clarifier_turbidity.equals(result.effluent_turbidity)
+    assert result.effluent_turbidity_chemical.iloc[0] == 5.0
+    assert result.effluent_source_conflict.tolist() == [True, False, False, True]
+    assert result.effluent_source.tolist() == ['water_quality', 'chemical', 'chemical', 'water_quality']
+    assert source.clarifier_turbidity.iloc[0] == 5.0
+    # 高主路读数仍留待现有标签清洗处理，不能自动换成更低的备用读数。
+    pd.testing.assert_frame_equal(result, pipeline_service.reconcile_effluent_sources(result))
+
+
 def test_list_data_files_returns_list():
     response = client.get("/api/v1/datasets/files")
     assert response.status_code == 200

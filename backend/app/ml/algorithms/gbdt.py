@@ -39,7 +39,9 @@ class LightGBMAlgorithm:
         from lightgbm import LGBMRegressor
 
         model = LGBMRegressor(
-            random_state=42, n_jobs=-1, verbose=-1,
+            # -1 在多进程/开发服务器环境会触发 OpenMP 过度并行，导致小数据集
+            # 训练反而长时间占满 CPU；固定线程数保证训练和 API 服务稳定。
+            random_state=42, n_jobs=4, verbose=-1,
             monotone_constraints=_monotone_constraints(list(X.columns)), **params,
         )
         model.fit(X, y)

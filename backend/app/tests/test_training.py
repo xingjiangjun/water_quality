@@ -10,11 +10,13 @@ client = TestClient(app)
 def isolated_models(tmp_path, monkeypatch):
     """实验/激活状态隔离到临时目录，避免测试污染真实模型数据。"""
     from app.ml import active_model, registry
+    from app.services import runtime_service
 
     monkeypatch.setattr(registry, "MODELS_DIR", tmp_path)
     monkeypatch.setattr(registry, "EXPERIMENTS_PATH", tmp_path / "experiments.json")
     monkeypatch.setattr(active_model, "ACTIVE_PATH", tmp_path / "active.json")
     monkeypatch.setattr(active_model, "_model_cache", {})
+    monkeypatch.setattr(runtime_service, "_ROOT", tmp_path / "runtime")
 
 DEFAULT_FEATURES = ["raw_turbidity", "raw_temperature", "raw_ph", "flow_rate", "coagulant_dosage_kg_per_kt"]
 
@@ -66,7 +68,8 @@ def test_train_activate_predict_deactivate_cycle():
     assert exp["target_task"] == "dosage_forward"
 
     dosage_payload = {
-        "sample_time": "2026-01-01T01:00:00", "raw_turbidity": 6.5, "raw_temperature": 27,
+        # 与剂量残差模型测试相同，使用历史状态完整的分钟。
+        "sample_time": "2026-02-21T20:50:00", "raw_turbidity": 6.5, "raw_temperature": 27,
         "raw_ph": 7.9, "flow_rate": 1626, "target_effluent_turbidity": 0.5,
     }
     try:
@@ -74,7 +77,9 @@ def test_train_activate_predict_deactivate_cycle():
         activate = client.post(f"/api/v1/training/experiments/{eid}/activate")
         assert activate.status_code == 200
         assert activate.json()["task"] == "dosage_forward"
-        rec = client.post("/api/v1/dosage/recommendation", json=dosage_payload).json()
+        response = client.post("/api/v1/dosage/recommendation", json=dosage_payload)
+        assert response.status_code == 200, response.text
+        rec = response.json()
         assert rec["model_name"] == "测试LGBM"
         assert dosage_payload["raw_turbidity"] > 0  # 保证 payload 合法
         assert 5 <= rec["recommended_dosage"] <= 60

@@ -31,3 +31,26 @@ frontend/dist/
 
 # TypeScript 增量编译缓存
 *.tsbuildinfo
+
+# Generated integration deliveries
+/dist/
+
+# Local runtime, experiments and generated training artifacts
+/storage/
+/backend/storage/runtime/
+/backend/storage/research/
+/backend/catboost_info/
+
+# Frame-tool binaries, delivery archives and machine-local state
+/scripts/floc_frame_sync/dist/
+/scripts/floc_frame_sync/vendor/
+/scripts/floc_frame_sync/client_data/
+/scripts/floc_frame_sync/exports/
+/scripts/plant_frame_tool/runtime/
+/scripts/plant_frame_tool/bin/
+/scripts/plant_frame_tool/output/
+/scripts/plant_frame_tool/*.zip
+*.log
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal

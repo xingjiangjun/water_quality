@@ -1,5 +1,7 @@
 # API 契约（v1）
 
+> 本页为早期 demo 说明，包含已过期的字段及路由（例如 `PUT /models/active` 当前不存在）。平台集成请以 [集成交接说明](integration/README.md)、[当前接口](integration/current-api.md)及自动生成的 [OpenAPI](integration/openapi-current.json) 为准。下文历史示例不作为本次交付契约。
+
 统一前缀：`/api/v1`。完整可交互文档见 FastAPI 自动生成的 `/docs`。
 
 ## 滞后对齐约定

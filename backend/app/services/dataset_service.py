@@ -7,8 +7,11 @@
 import csv
 import math
 import random
+from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
+
+import pandas as pd
 
 from app.schemas.dataset import (
     DatasetSchemaResponse,
@@ -17,7 +20,8 @@ from app.schemas.dataset import (
     TableField,
     TableSchema,
 )
-from app.ml import active_model
+from app.ml import active_model, registry
+from app.services import history_service
 
 _F = TableField
 
@@ -28,6 +32,8 @@ _real_records_cache: list[SensorRecord] | None = None
 _real_records_mtime: float | None = None
 _real_records_active_id: str | None = None  # 缓存时所用激活模型 id，切换模型后失效重算
 _real_prediction_source: str | None = None  # 回填预测列所用的激活模型名（无则 None）
+_MAX_BATCH_PREDICTION_ROWS = 500  # 看板最多展示 500 条，避免对全量历史重复推理
+_MAX_CACHED_SENSOR_RECORDS = 5000  # 接口缓存只保留最近记录，避免整年数据常驻内存
 
 
 def get_dataset_schema() -> DatasetSchemaResponse:
@@ -240,50 +246,85 @@ def _load_real_records() -> list[SensorRecord] | None:
         and _real_records_mtime == mtime
         and _real_records_active_id == active_id
     ):
+        # 名称是展示元数据，不随预测缓存冻结；改名无需重新计算预测列。
+        if _real_prediction_source is not None and active_id:
+            experiment = registry.get_experiment(active_id)
+            if experiment:
+                _real_prediction_source = experiment["name"]
         return _real_records_cache
 
-    records: list[SensorRecord] = []
-    feature_rows: list[dict[str, float | None]] = []  # 供激活模型批量预测的特征行
+    raw_rows: deque[dict[str, str]] = deque(maxlen=_MAX_CACHED_SENSOR_RECORDS)
+    records: deque[SensorRecord] = deque(maxlen=_MAX_CACHED_SENSOR_RECORDS)
+    # 只保留看板会展示的最近若干行特征；历史记录本身仍可用于分页查询，
+    # 但不再为几十万行各创建一个 Python 字典。
+    feature_rows: deque[dict[str, float | None]] = deque(maxlen=_MAX_BATCH_PREDICTION_ROWS)
+    # 只有激活模型确实声明了历史特征时才构建全量滚动表。即时快照模型不需要
+    # 历史窗口；跳过这一步可避免首次请求为 30 万行数据分配数 GB 中间对象。
+    history_table = None
+    if active_id:
+        experiment = registry.get_experiment(active_id)
+        history_names = set(history_service.pipeline_service.history_feature_names())
+        if experiment and history_names.intersection(experiment.get("features", [])):
+            history_table = history_service._history_table()
+    # 传感器文件按时间追加，直接读取文件尾部，避免 DictReader 为几十万行
+    # 历史数据逐行创建/释放字典（这些中间对象会被 Python 分配器长期保留）。
     with PROCESSED_SENSOR_PATH.open() as f:
-        for row in csv.DictReader(f):
-            try:
-                def fval(key: str) -> float | None:
-                    value = row.get(key, "")
-                    return float(value) if value not in ("", None) else None
+        header = f.readline()
+        tail_lines = deque(f, maxlen=_MAX_CACHED_SENSOR_RECORDS)
+    for row in csv.DictReader([header, *tail_lines]):
+        raw_rows.append(dict(row))
 
-                records.append(
-                    SensorRecord(
-                        timestamp=datetime.fromisoformat(row["timestamp"]),
-                        raw_turbidity=fval("raw_turbidity") or 0.0,
-                        raw_temperature=fval("raw_temperature"),
-                        raw_ph=round(fval("raw_ph") or 7.0, 2),
-                        flow_rate=fval("flow_rate") or 0.0,
-                        pac_pump_rate=fval("pac_pump_rate") or 0.0,
-                        coagulant_dosage_kg_per_kt=fval("coagulant_dosage_kg_per_kt") or 0.0,
-                        clarifier_turbidity=fval("clarifier_turbidity"),
-                        effluent_turbidity=fval("effluent_turbidity") or 0.0,
-                        predicted_effluent_turbidity=None,  # 下方按激活模型批量回填
-                        dosing_index_kg_per_kt=fval("dosing_index_kg_per_kt"),
-                        data_source="real",
-                    )
+    for row in raw_rows:
+        try:
+            def fval(key: str) -> float | None:
+                value = row.get(key, "")
+                return float(value) if value not in ("", None) else None
+
+            records.append(
+                SensorRecord(
+                    timestamp=datetime.fromisoformat(row["timestamp"]),
+                    raw_turbidity=fval("raw_turbidity") or 0.0,
+                    raw_temperature=fval("raw_temperature"),
+                    raw_ph=round(fval("raw_ph") or 7.0, 2),
+                    flow_rate=fval("flow_rate") or 0.0,
+                    pac_pump_rate=fval("pac_pump_rate") or 0.0,
+                    coagulant_dosage_kg_per_kt=fval("coagulant_dosage_kg_per_kt") or 0.0,
+                    clarifier_turbidity=fval("clarifier_turbidity"),
+                    effluent_turbidity=fval("effluent_turbidity") or 0.0,
+                    predicted_effluent_turbidity=None,
+                    dosing_index_kg_per_kt=fval("dosing_index_kg_per_kt"),
                 )
+            )
                 # 保留全部数值列，供激活模型按其特征集挑选（含滚动特征）
-                feature_rows.append(
-                    {k: float(v) for k, v in row.items() if v not in ("", None) and _is_float(v)}
-                )
-            except (ValueError, KeyError):
-                continue
+            features = {k: float(v) for k, v in row.items() if v not in ("", None) and _is_float(v)}
+            if history_table is not None:
+                timestamp = pd.Timestamp(row["timestamp"]).floor("min")
+                if timestamp in history_table.index:
+                    features.update(
+                        {
+                            k: float(v)
+                            for k, v in history_table.loc[timestamp].items()
+                            if pd.notna(v)
+                        }
+                    )
+            feature_rows.append(features)
+        except (ValueError, KeyError):
+            continue
 
     # 用「出水浊度预测」任务当前激活的训练模型回填预测列；无激活模型则留空、看板不绘预测线
-    predictions, info = active_model.predict_turbidity_batch(feature_rows)
-    if predictions is not None and len(predictions) == len(records):
-        for rec, pred in zip(records, predictions):
+    # 预测只覆盖看板可能展示的最新记录；历史记录仍保留在缓存中，但不应让
+    # 首次请求为几十万行全部运行 LightGBM。
+    records_list = list(records)
+    prediction_start = max(0, len(records_list) - len(feature_rows))
+    predictions, info = active_model.predict_turbidity_batch(list(feature_rows))
+    if predictions is not None and len(predictions) == len(records_list) - prediction_start:
+        for rec, pred in zip(records_list[prediction_start:], predictions):
             rec.predicted_effluent_turbidity = pred
         _real_prediction_source = info["model_name"] if info else None
     else:
         _real_prediction_source = None
 
-    _real_records_cache = records
+    _real_records_cache = records_list
     _real_records_mtime = mtime
     _real_records_active_id = active_id
     return records

@@ -14,7 +14,8 @@ export interface FlocImageAssessmentResponse {
   target_time: string
   image_quality_score: number
   floc_state: string
-  predicted_effluent_turbidity: number
+  predicted_effluent_turbidity: number | null
+  prediction_status: string
   risk_level: RiskLevel
   features: FlocImageFeatures
   model_name: string

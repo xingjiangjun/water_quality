@@ -216,6 +216,11 @@ function datasetTag(name: string): { label: string; type: 'primary' | 'success' 
   return { label: '表格', type: 'primary' }
 }
 
+/** cv_metrics 是有效指标（不是 skipped 占位符）时返回 true */
+function hasCvMetrics(cv: unknown): cv is import('@/types/training').Metrics {
+  return cv !== null && cv !== undefined && typeof cv === 'object' && !('skipped' in (cv as object))
+}
+
 function featureLabel(name: string) {
   for (const d of datasets.value) {
     const f = d.feature_catalog.find((x) => x.name === name)
@@ -439,11 +444,11 @@ const importanceOption = computed<EChartsOption>(() => {
             </el-table-column>
             <el-table-column label="同分布（交叉验证）" align="center">
               <el-table-column label="R²" width="76" align="center">
-                <template #default="{ row }">{{ row.cv_metrics ? row.cv_metrics.r2 : '—' }}</template>
+                <template #default="{ row }">{{ hasCvMetrics(row.cv_metrics) ? row.cv_metrics.r2 : '—' }}</template>
               </el-table-column>
               <el-table-column label="达标率" width="80" align="center">
                 <template #default="{ row }">
-                  <span class="metric-cell">{{ row.cv_metrics ? row.cv_metrics.within_tolerance_pct + '%' : '—' }}</span>
+                  <span class="metric-cell">{{ hasCvMetrics(row.cv_metrics) ? row.cv_metrics.within_tolerance_pct + '%' : '—' }}</span>
                 </template>
               </el-table-column>
             </el-table-column>
@@ -496,26 +501,29 @@ const importanceOption = computed<EChartsOption>(() => {
           </el-descriptions-item>
         </el-descriptions>
 
-        <div v-if="detail.cv_metrics" class="metric-caption">
-          同分布口径 · 按天分组 {{ detail.cv_metrics.folds }} 折交叉验证（衡量特征学习力，无相邻分钟偷看）
+        <div v-if="hasCvMetrics(detail.cv_metrics)" class="metric-caption">
+          同分布口径 · 按天分组 {{ (detail.cv_metrics as any).folds }} 折交叉验证（衡量特征学习力，无相邻分钟偷看）
         </div>
-        <div v-if="detail.cv_metrics" class="metric-row">
+        <div v-if="hasCvMetrics(detail.cv_metrics)" class="metric-row">
           <div class="metric-box">
             <div class="metric-label">MAE</div>
-            <div class="metric-num metric-value">{{ detail.cv_metrics.mae }}</div>
+            <div class="metric-num metric-value">{{ (detail.cv_metrics as any).mae }}</div>
           </div>
           <div class="metric-box">
             <div class="metric-label">RMSE</div>
-            <div class="metric-num metric-value">{{ detail.cv_metrics.rmse }}</div>
+            <div class="metric-num metric-value">{{ (detail.cv_metrics as any).rmse }}</div>
           </div>
           <div class="metric-box">
             <div class="metric-label">R²</div>
-            <div class="metric-num metric-value">{{ detail.cv_metrics.r2 }}</div>
+            <div class="metric-num metric-value">{{ (detail.cv_metrics as any).r2 }}</div>
           </div>
           <div class="metric-box">
-            <div class="metric-label">达标率(±{{ detail.cv_metrics.tolerance_ntu }})</div>
-            <div class="metric-num metric-value">{{ detail.cv_metrics.within_tolerance_pct }}%</div>
+            <div class="metric-label">达标率(±{{ (detail.cv_metrics as any).tolerance_ntu }})</div>
+            <div class="metric-num metric-value">{{ (detail.cv_metrics as any).within_tolerance_pct }}%</div>
           </div>
+        </div>
+        <div v-else-if="detail.cv_metrics && 'skipped' in detail.cv_metrics" class="metric-caption metric-skipped">
+          同分布交叉验证未运行：{{ (detail.cv_metrics as any).reason }}
         </div>
 
         <div class="metric-caption">

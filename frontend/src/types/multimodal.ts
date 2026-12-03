@@ -7,8 +7,9 @@ export interface MultimodalPredictionResponse {
   image_time: string
   /** = sample_time + 48 min */
   target_time: string
-  predicted_effluent_turbidity: number
-  uncertainty_range: [number, number]
+  predicted_effluent_turbidity: number | null
+  prediction_status: string
+  uncertainty_range: [number, number] | null
   risk_level: RiskLevel
   image_quality_score: number
   floc_state: string
