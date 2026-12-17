@@ -1,13 +1,13 @@
 <script setup lang="ts">
+import TrainingTableExport from "./TrainingTableExport.vue"
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import dayjs from 'dayjs'
 import { formatBeijingTime } from '@/utils/time'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
-import { Delete, Download, Loading, UploadFilled, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, Loading, UploadFilled, VideoPlay } from '@element-plus/icons-vue'
 import StatCard from '@/components/common/StatCard.vue'
 import {
   deleteDataFile,
-  exportUrl,
   fetchDefaultCleaningRules,
   fetchLastRun,
   fetchPipelineStatus,
@@ -167,9 +167,6 @@ async function resetRules() {
   ElMessage.info('已恢复默认清洗规则')
 }
 
-function download(kind: 'train' | 'merged') {
-  window.open(exportUrl(kind), '_blank')
-}
 
 function formatSize(bytes: number) {
   return bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`
@@ -370,8 +367,7 @@ const statCards = computed(() => {
               </el-timeline-item>
             </el-timeline>
             <div class="download-row">
-              <el-button type="success" :icon="Download" @click="download('train')">下载训练表 CSV</el-button>
-              <el-button :icon="Download" @click="download('merged')">下载分钟级合并表 CSV</el-button>
+              <TrainingTableExport task="dosage_forward" label="导出水质训练集" />
             </div>
           </div>
         </template>

@@ -4,9 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import {
   Odometer,
-  TrendCharts,
   MagicStick,
-  PictureRounded,
   Files,
   Connection,
   Cpu,
@@ -51,9 +49,7 @@ onBeforeUnmount(() => {
 
 const menuItems = [
   { index: '/', title: '首页看板', icon: Odometer },
-  { index: '/prediction/turbidity', title: '出水浊度预测', icon: TrendCharts },
   { index: '/recommendation/dosage', title: '加药量推荐', icon: MagicStick },
-  { index: '/assessment/floc-image', title: '矾花图像评估', icon: PictureRounded },
   { index: '/prediction/multimodal', title: '多模态预测', icon: Connection },
   { index: '/data', title: '数据中心', icon: Files },
   { index: '/model', title: '模型中心', icon: Cpu },

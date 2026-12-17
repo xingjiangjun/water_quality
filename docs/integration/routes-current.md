@@ -12,6 +12,8 @@
 | DELETE | `/api/v1/datasets/files/{file_id}` | — | — |
 | GET | `/api/v1/datasets/mock/sensor-records` | — | limit, start_time, end_time |
 | GET | `/api/v1/datasets/schema` | — | — |
+| GET | `/api/v1/datasets/training-table/{task}` | — | start, end |
+| POST | `/api/v1/datasets/training-table/{task}` | — | name, start, end, replace |
 | POST | `/api/v1/dosage/recommendation` | application/json | — |
 | GET | `/api/v1/health` | — | — |
 | GET | `/api/v1/image-pipeline/last-run` | — | — |
@@ -79,4 +81,4 @@
 | GET | `/api/v1/videos/{video_id}/frames/{file_name}` | — | — |
 | POST | `/api/v1/videos/{video_id}/screen-frames` | — | — |
 
-共 72 个 HTTP 操作。不包含独立 8765 抽帧接收服务，其协议见 frame-integration.md。
+共 74 个 HTTP 操作。不包含独立 8765 抽帧接收服务，其协议见 frame-integration.md。

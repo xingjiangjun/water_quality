@@ -26,7 +26,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "$BACKEND_DIR"
-".venv/bin/python" -m uvicorn app.main:app --reload --reload-dir app --port "${BACKEND_PORT:-8000}" &
+".venv/bin/python" -m uvicorn app.main:app --host 0.0.0.0 --reload --reload-dir app --port "${BACKEND_PORT:-8000}" &
 BACKEND_PID=$!
 
 cd "$FRONTEND_DIR"

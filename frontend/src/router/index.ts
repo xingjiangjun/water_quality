@@ -17,9 +17,7 @@ const router = createRouter({
         },
         {
           path: 'prediction/turbidity',
-          name: 'turbidity-prediction',
-          component: () => import('@/views/TurbidityPredictionView.vue'),
-          meta: { title: '出水浊度预测' }
+          redirect: '/prediction/multimodal'
         },
         {
           path: 'recommendation/dosage',
@@ -29,9 +27,7 @@ const router = createRouter({
         },
         {
           path: 'assessment/floc-image',
-          name: 'floc-image-assessment',
-          component: () => import('@/views/FlocImageAssessmentView.vue'),
-          meta: { title: '矾花图像评估' }
+          redirect: '/prediction/multimodal'
         },
         {
           path: 'prediction/multimodal',

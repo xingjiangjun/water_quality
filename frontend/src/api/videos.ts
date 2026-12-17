@@ -112,6 +112,7 @@ export interface ImagePipelineReport {
     passed_frames: number
     extracted_features: number
     unlabeled: number
+    multimodal_rows?: number
     labeled_samples: number
     train_rows: number
     label_start: string | null

@@ -202,6 +202,7 @@ TRAIN_MULTIMODAL_PATH = PROCESSED_DIR / "train_multimodal.csv"
 def _build_multimodal(image_df: pd.DataFrame) -> int:
     """图像样本 + t=τ-24 水质投药，按同一严格最近邻规则生成多模态集。"""
     if image_df.empty or not MERGED_PATH.exists():
+        TRAIN_MULTIMODAL_PATH.unlink(missing_ok=True)
         return 0
     merged = pd.read_csv(MERGED_PATH, parse_dates=["timestamp"])
     sensor_series = time_alignment.prepare_series(

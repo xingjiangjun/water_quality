@@ -7,6 +7,9 @@
 """
 
 from pathlib import Path
+import re
+import tempfile
+from datetime import date
 from typing import Any
 
 import pandas as pd
@@ -224,7 +227,53 @@ FEATURE_CATALOG = _TABULAR_FEATURES
 DEFAULT_FEATURES = [f["name"] for f in _TABULAR_FEATURES if f["default"]]
 
 
+SAVED_TYPES = {"dosage_forward": "train_tabular_forward", "multimodal": "train_multimodal"}
+SAVED_NAME = re.compile(r"saved_(dosage_forward|multimodal)__([\w-]{1,48})")
+
+
+def slice_training_table(task: str, start: date | None, end: date | None):
+    if task not in SAVED_TYPES or (start and end and start > end):
+        raise ValueError("无效的数据类型或日期范围")
+    base = SAVED_TYPES[task]
+    frame = pd.read_csv(dataset_path(base))
+    dates = frame[get_config(base)["time_column"]].astype(str).str[:10]
+    if start:
+        frame = frame.loc[dates >= start.isoformat()]
+    if end:
+        frame = frame.loc[dates <= end.isoformat()]
+    if frame.empty:
+        raise ValueError("所选范围没有训练样本")
+    return frame
+
+
+def save_training_table(task, title, start, end, replace=False):
+    key = f"saved_{task}__{title.strip()}"
+    if not SAVED_NAME.fullmatch(key):
+        raise ValueError("名称限1至48个汉字、字母、数字、下划线或短横线")
+    frame = slice_training_table(task, start, end)
+    path = dataset_path(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        temp = Path(tmp.name)
+    try:
+        frame.to_csv(temp, index=False)
+        if replace:
+            temp.replace(path)
+        else:
+            path.hardlink_to(temp)
+    finally:
+        temp.unlink(missing_ok=True)
+    return {"name": key, "rows": len(frame)}
+
+
 def get_config(name: str) -> dict[str, Any]:
+    saved = SAVED_NAME.fullmatch(name)
+    if saved:
+        task, title = saved.groups()
+        source = DATASET_CONFIGS[SAVED_TYPES[task]]
+        features = _FORECAST_INSTANT[:5] + (_IMAGE_FEATURES if task == "multimodal" else [])
+        return {**source, "title": title, "csv_name": "saved/" + name,
+                "residual_base": None, "feature_catalog": features}
     if name not in DATASET_CONFIGS:
         raise ValueError(f"未知数据集：{name}")
     return DATASET_CONFIGS[name]
@@ -239,7 +288,10 @@ def dataset_path(name: str) -> Path:
 def list_datasets() -> list[dict[str, Any]]:
     """列出已生成 CSV 的训练数据集，附各自的时间范围与特征目录。"""
     datasets: list[dict[str, Any]] = []
-    for name, cfg in DATASET_CONFIGS.items():
+    names = list(DATASET_CONFIGS) + [p.stem for p in sorted((PROCESSED_DIR / "saved").glob("*.csv"))
+                                    if SAVED_NAME.fullmatch(p.stem)]
+    for name in names:
+        cfg = get_config(name)
         path = dataset_path(name)
         if not path.exists():
             continue

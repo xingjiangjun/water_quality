@@ -1,4 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
+from fastapi.responses import Response
+from app.ml import datasets as training_tables
 from pathlib import Path
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile
@@ -10,6 +12,27 @@ from app.services import dataset_service, pipeline_service
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
 MAX_DATA_FILE_SIZE = 50 * 1024 * 1024  # 50 MB
+
+
+@router.get("/training-table/{task}")
+def download_training_table(task: str, start: date | None = None, end: date | None = None):
+    try:
+        frame = training_tables.slice_training_table(task, start, end)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    return Response(frame.to_csv(index=False), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{task}.csv"'})
+
+
+@router.post("/training-table/{task}")
+def register_training_table(task: str, name: str, start: date | None = None,
+                            end: date | None = None, replace: bool = False):
+    try:
+        return training_tables.save_training_table(task, name, start, end, replace)
+    except FileExistsError as exc:
+        raise HTTPException(409, detail="已存在同名数据集") from exc
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
 
 
 @router.get("/schema", response_model=DatasetSchemaResponse)

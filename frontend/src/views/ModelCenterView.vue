@@ -20,7 +20,7 @@ watch(activeTab, (tab) => {
   <div>
     <PageHeader
       title="模型中心"
-      description="用不同数据与框架训练模型、横向对比指标，并将选中的模型激活到出水浊度预测与加药推荐。"
+      description="选择数据中心保存的数据集和算法，训练加药推荐或多模态模型；训练后可手动启用。"
     />
 
     <el-tabs v-model="activeTab" class="center-tabs">

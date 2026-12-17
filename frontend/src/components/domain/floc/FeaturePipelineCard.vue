@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import TrainingTableExport from "../TrainingTableExport.vue"
+import { nextTick } from "vue"
+const exporter = ref<InstanceType<typeof TrainingTableExport> | null>(null)
 /** 图像特征流水线：阶段总览 + 特征提取/滞后对齐 → 输出 train_image_forward。 */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { Download, Loading, MagicStick } from '@element-plus/icons-vue'
+import { Loading, MagicStick } from '@element-plus/icons-vue'
 import {
   fetchImagePipelineLastRun,
   fetchImagePipelineStatus,
-  imageDatasetUrl,
   runImagePipeline
 } from '@/api/videos'
 import type { ImagePipelineReport } from '@/api/videos'
@@ -17,7 +19,7 @@ const stages = [
   { title: '质量筛查', desc: '模糊、过曝、过暗自动检测', icon: '🔍', enabled: true },
   { title: '特征提取', desc: '矾花数量/面积/纹理/边缘等', icon: '🧮', enabled: true },
   { title: '滞后对齐', desc: 'τ 对齐 τ + 24 min 出水浊度', icon: '⏱', enabled: true },
-  { title: '输出训练表', desc: '生成 train_image_forward', icon: '📤', enabled: true }
+  { title: '输出训练表', desc: '生成多模态训练集', icon: '📤', enabled: true }
 ]
 
 const imageReport = ref<ImagePipelineReport | null>(null)
@@ -43,20 +45,20 @@ async function pollImageStatus() {
     stopImagePoll()
     if (s.status === 'done' && s.report) {
       imageReport.value = s.report
-      ElMessage.success(`特征提取完成：训练样本 ${s.report.stats.train_rows} 行`)
+      ElMessage.success(`生成完成：多模态样本 ${s.report.stats.multimodal_rows ?? 0} 行`)
+      await nextTick()
+      exporter.value?.open()
     } else if (s.status === 'error') {
       ElMessage.error(`特征提取失败：${s.error}`)
     }
   }
 }
 
-function downloadImageDataset() {
-  window.open(imageDatasetUrl(), '_blank')
-}
 
 async function runFeaturePipeline() {
   try {
     const s = await runImagePipeline()
+    imageReport.value = null
     imageRunning.value = true
     imageProgress.value = s.progress
     ElMessage.success('特征提取任务已在后台启动，可自由切换页面')
@@ -103,22 +105,16 @@ onBeforeUnmount(stopImagePoll)
         <h3 class="card-title feat-title">特征提取与滞后对齐</h3>
         <div class="feat-actions">
           <el-button type="primary" :icon="MagicStick" :loading="imageRunning" @click="runFeaturePipeline">
-            {{ imageRunning ? '提取中…' : '提取特征并生成训练集' }}
+            {{ imageRunning ? '提取中…' : '提取特征并生成多模态训练集' }}
           </el-button>
-          <el-button
-            v-if="imageReport && imageReport.stats.train_rows > 0"
-            :icon="Download"
-            @click="downloadImageDataset"
-          >
-            下载 train_image_forward
-          </el-button>
+          <TrainingTableExport v-if="!imageRunning && imageReport?.stats.multimodal_rows" ref="exporter" task="multimodal" label="导出多模态数据集" />
         </div>
       </div>
       <el-alert
         type="info"
         :closable="false"
         show-icon
-        title="对合格帧提取矾花特征（数量/面积/直径/纹理/边缘等），按帧时刻 τ 对齐 τ + 24 min 出水浊度，生成图像训练集。出水浊度标签直接取自水质表，不依赖投药量表——水质表覆盖时段越长，可用样本越多。"
+        title="融合原水及投药参数、24 分钟后的矾花图像特征和 48 分钟后的实测出水。未匹配的样本不进入多模态训练集。"
         class="hint-alert"
       />
       <div v-if="imageRunning && imageProgress" class="feat-progress">
@@ -151,8 +147,8 @@ onBeforeUnmount(stopImagePoll)
             <span class="funnel-reason">无出水浊度标签</span>
           </div>
           <div class="funnel-stage funnel-final">
-            <div class="funnel-num metric-value">{{ imageReport.stats.train_rows }}</div>
-            <div class="funnel-label">训练样本</div>
+            <div class="funnel-num metric-value">{{ imageReport.stats.multimodal_rows ?? 0 }}</div>
+            <div class="funnel-label">已匹配水质的多模态训练样本</div>
           </div>
         </div>
 

@@ -15,7 +15,7 @@ import {
   fetchTrainingDatasets,
   runExperiment
 } from '@/api/training'
-import type { AlgorithmInfo, DatasetInfo, Experiment, FeatureCatalogItem } from '@/types/training'
+import type { AlgorithmInfo, DatasetInfo, Experiment } from '@/types/training'
 
 const algorithms = ref<AlgorithmInfo[]>([])
 const datasets = ref<DatasetInfo[]>([])
@@ -41,56 +41,11 @@ const currentDataset = computed(() => datasets.value.find((d) => d.name === form
 // 当前数据集的完整特征目录（可勾选；required 特征锁定必选）
 const featureCatalog = computed(() => currentDataset.value?.feature_catalog ?? [])
 const defaultFeatureNames = computed(() =>
-  featureCatalog.value.filter((f) => f.default || f.required).map((f) => f.name)
+  featureCatalog.value.map((f) => f.name)
 )
 
 function restoreDefaultFeatures() {
   form.features = [...defaultFeatureNames.value]
-}
-
-// 特征分组：历史特征动辄几十个，折叠起来避免淹没关键特征。
-// 顺序即展示顺序；collapsed 为该组的默认折叠状态。
-const GROUP_META: { key: string; title: string; collapsed: boolean }[] = [
-  { key: 'lever', title: '决策变量（剂量搜索对象）', collapsed: false },
-  { key: 'recommended', title: '建议输入', collapsed: false },
-  { key: 'history', title: '历史特征（t 时刻及之前的统计量）', collapsed: true },
-  { key: 'discouraged', title: '不建议输入 ⚠', collapsed: true }
-]
-
-interface FeatureGroup {
-  key: string
-  title: string
-  collapsed: boolean
-  items: FeatureCatalogItem[]
-}
-
-const featureGroups = computed<FeatureGroup[]>(() =>
-  GROUP_META.map((g) => ({ ...g, items: featureCatalog.value.filter((f) => f.group === g.key) })).filter(
-    (g) => g.items.length > 0
-  )
-)
-
-// 只记录被用户手动切换过的组，其余沿用各组的默认折叠状态
-const groupOverrides = ref<Record<string, boolean>>({})
-
-function isGroupOpen(g: FeatureGroup): boolean {
-  return groupOverrides.value[g.key] ?? !g.collapsed
-}
-
-function toggleGroup(key: string) {
-  const g = featureGroups.value.find((x) => x.key === key)
-  if (g) groupOverrides.value = { ...groupOverrides.value, [key]: !isGroupOpen(g) }
-}
-
-function selectedInGroup(g: FeatureGroup): number {
-  return g.items.filter((f) => form.features.includes(f.name)).length
-}
-
-function selectGroup(g: FeatureGroup, on: boolean) {
-  const names = g.items.filter((f) => !f.required).map((f) => f.name)
-  form.features = on
-    ? [...new Set([...form.features, ...names])]
-    : form.features.filter((n) => !names.includes(n))
 }
 
 onMounted(async () => {
@@ -100,12 +55,12 @@ onMounted(async () => {
       fetchTrainingDatasets(),
       fetchExperiments()
     ])
-    algorithms.value = algos
-    datasets.value = ds.datasets
-    if (ds.datasets.length > 0) {
-      form.dataset_name = ds.datasets[0].name
+    algorithms.value = algos.filter(a => !a.is_baseline)
+    datasets.value = ds.datasets.filter(d => d.name.startsWith("saved_"))
+    if (datasets.value.length > 0) {
+      form.dataset_name = datasets.value[0].name
     }
-    experiments.value = exps.experiments
+    experiments.value = exps.experiments.filter(e => ["dosage_forward", "multimodal"].includes(e.target_task))
     activeId.value = exps.active_experiment_id
     syncParams()
   } finally {
@@ -133,7 +88,7 @@ const hasDataset = computed(() => datasets.value.length > 0)
 
 async function refreshExperiments() {
   const exps = await fetchExperiments()
-  experiments.value = exps.experiments
+  experiments.value = exps.experiments.filter(e => ["dosage_forward", "multimodal"].includes(e.target_task))
   activeId.value = exps.active_experiment_id
 }
 
@@ -142,7 +97,7 @@ async function train() {
   const required = featureCatalog.value.filter((f) => f.required).map((f) => f.name)
   const features = [...new Set([...form.features, ...required])]
   if (features.length === 0) {
-    ElMessage.warning('请至少勾选一个输入特征')
+    ElMessage.warning('数据集缺少可训练的输入特征')
     return
   }
   training.value = true
@@ -212,7 +167,7 @@ async function remove(exp: Experiment) {
 
 function datasetTag(name: string): { label: string; type: 'primary' | 'success' | 'warning' } {
   if (name === 'train_image_forward') return { label: '图像', type: 'success' }
-  if (name === 'train_multimodal') return { label: '多模态', type: 'warning' }
+  if (name === 'train_multimodal' || name.startsWith('saved_multimodal__')) return { label: '多模态', type: 'warning' }
   return { label: '表格', type: 'primary' }
 }
 
@@ -297,7 +252,7 @@ const importanceOption = computed<EChartsOption>(() => {
       type="warning"
       :closable="false"
       show-icon
-      title="尚无训练数据集：请先在「数据中心 → 数据处理」运行清洗流水线生成 train_tabular_forward。"
+      title="请先在数据中心导出水质或多模态训练集，并选择「保存到模型中心」。"
       class="no-data-alert"
     />
 
@@ -308,8 +263,10 @@ const importanceOption = computed<EChartsOption>(() => {
           <h3 class="card-title">训练配置</h3>
           <el-form label-position="top" :disabled="!hasDataset">
             <el-form-item label="训练数据集">
-              <el-select v-model="form.dataset_name" style="width: 100%">
-                <el-option v-for="d in datasets" :key="d.name" :label="d.title" :value="d.name" />
+              <el-select v-model="form.dataset_name" popper-class="training-dataset-menu" style="width: 100%">
+                <el-option-group v-for="task in ['dosage_forward', 'multimodal']" :key="task" :label="TASK_LABELS[task]">
+                  <el-option v-for="d in datasets.filter(item => item.target_task === task)" :key="d.name" :label="d.title" :value="d.name" />
+                </el-option-group>
               </el-select>
               <div v-if="currentDataset" class="algo-desc">
                 {{ currentDataset.rows }} 行 ·
@@ -317,9 +274,6 @@ const importanceOption = computed<EChartsOption>(() => {
               </div>
             </el-form-item>
 
-            <el-form-item label="实验名称（留空自动命名）">
-              <el-input v-model="form.name" placeholder="如 LightGBM-矾花-v1" />
-            </el-form-item>
 
             <el-form-item label="算法框架">
               <el-select v-model="form.algorithm" style="width: 100%">
@@ -333,67 +287,14 @@ const importanceOption = computed<EChartsOption>(() => {
               <div v-if="currentAlgo" class="algo-desc">{{ currentAlgo.description }}</div>
             </el-form-item>
 
-            <el-form-item>
-              <template #label>
-                <span>输入特征（已选 {{ form.features.length }} 个）</span>
-                <el-button link type="primary" size="small" style="margin-left: 8px" @click="restoreDefaultFeatures">
-                  恢复默认
-                </el-button>
-              </template>
-              <el-checkbox-group v-model="form.features" class="feature-groups">
-                <!-- 按用途分组：历史特征往往有几十个，默认折叠，避免淹没关键特征 -->
-                <div v-for="g in featureGroups" :key="g.key" class="feature-group">
-                  <div class="feature-group-head">
-                    <el-button link size="small" @click="toggleGroup(g.key)">
-                      <span class="group-caret">{{ isGroupOpen(g) ? '▾' : '▸' }}</span>
-                      {{ g.title }}
-                      <span class="group-count">{{ selectedInGroup(g) }}/{{ g.items.length }}</span>
-                    </el-button>
-                    <span class="group-actions">
-                      <el-button link type="primary" size="small" @click="selectGroup(g, true)">全选</el-button>
-                      <el-button link size="small" @click="selectGroup(g, false)">清空</el-button>
-                    </span>
-                  </div>
-                  <div v-show="isGroupOpen(g)" class="feature-list">
-                    <el-tooltip
-                      v-for="f in g.items"
-                      :key="f.name"
-                      :content="f.required ? `${f.reason}（必选，自动包含）` : f.reason"
-                      placement="top"
-                    >
-                      <el-checkbox
-                        :value="f.name"
-                        :disabled="f.required"
-                        :class="{ 'feature-discouraged': f.group === 'discouraged' }"
-                      >
-                        {{ f.label }}<span v-if="f.unit" class="feature-unit">({{ f.unit }})</span>
-                        <span v-if="f.group === 'discouraged'" class="feature-warn">⚠</span>
-                      </el-checkbox>
-                    </el-tooltip>
-                  </div>
-                </div>
-              </el-checkbox-group>
-              <div class="feature-fixed-hint">
-                带 ⚠ 的特征不建议用于正向模型（悬停查看原因）；折算投药指标为剂量搜索决策变量，必选。
-              </div>
-            </el-form-item>
-
-            <el-form-item :label="`训练集比例：${(form.train_ratio * 100).toFixed(0)}% / 测试 ${((1 - form.train_ratio) * 100).toFixed(0)}%`">
-              <el-slider v-model="form.train_ratio" :min="0.6" :max="0.9" :step="0.05" />
-              <div class="hint-text">按时间顺序切分：前段训练、后段测试，不打乱。</div>
-            </el-form-item>
-
             <template v-if="currentAlgo?.param_specs.length">
-              <el-divider content-position="left">超参数</el-divider>
+              <el-divider content-position="left">算法参数</el-divider>
               <el-form-item v-for="spec in currentAlgo.param_specs" :key="spec.name" :label="spec.label">
-                <el-input-number
-                  v-model="form.params[spec.name]"
-                  :min="spec.min ?? undefined"
-                  :max="spec.max ?? undefined"
-                  :step="spec.type === 'float' ? 0.01 : 1"
-                  :precision="spec.type === 'float' ? 3 : 0"
-                  style="width: 100%"
-                />
+                <el-input-number v-model="form.params[spec.name]" controls-position="right"
+                  :min="spec.min ?? undefined" :max="spec.max ?? undefined"
+                  :step="spec.type === 'int' ? 1 : Math.min(0.01, spec.default || 0.001)"
+                  :precision="spec.type === 'int' ? 0 : 4"
+                  :value-on-clear="spec.default" style="width: 100%" />
               </el-form-item>
             </template>
 
@@ -573,6 +474,13 @@ const importanceOption = computed<EChartsOption>(() => {
 </template>
 
 <style scoped>
+:global(.training-dataset-menu .el-select-group__title) {
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+}
+:global(.training-dataset-menu .el-select-group .el-select-dropdown__item) {
+  padding-inline-start: 40px;
+}
 .no-data-alert,
 .compare-hint {
   margin-bottom: 14px;

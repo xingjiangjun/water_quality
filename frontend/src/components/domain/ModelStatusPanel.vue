@@ -11,8 +11,8 @@ const loading = ref(true)
 onMounted(async () => {
   try {
     const data = await fetchModelStatus()
-    slots.value = data.slots
-    experiments.value = data.experiments
+    slots.value = data.slots.filter(s => ['dosage_forward', 'multimodal'].includes(s.task))
+    experiments.value = data.experiments.filter(e => ['dosage_forward', 'multimodal'].includes(e.target_task))
   } finally {
     loading.value = false
   }
@@ -20,7 +20,7 @@ onMounted(async () => {
 
 function datasetTag(name: string): { label: string; type: 'primary' | 'success' | 'warning' } {
   if (name === 'train_image_forward') return { label: '图像', type: 'success' }
-  if (name === 'train_multimodal') return { label: '多模态', type: 'warning' }
+  if (name === 'train_multimodal' || name.startsWith('saved_multimodal__')) return { label: '多模态', type: 'warning' }
   return { label: '表格', type: 'primary' }
 }
 </script>
@@ -101,7 +101,7 @@ function datasetTag(name: string): { label: string; type: 'primary' | 'success' 
 
 .slot-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 16px;
   margin-bottom: 16px;
 }

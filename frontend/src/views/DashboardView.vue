@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import type { EChartsOption } from 'echarts'
-import { TrendCharts, MagicStick, PictureRounded } from '@element-plus/icons-vue'
+import { MagicStick, PictureRounded } from '@element-plus/icons-vue'
 import BaseChart from '@/components/charts/BaseChart.vue'
 import LagFlowDiagram from '@/components/common/LagFlowDiagram.vue'
 import StatCard from '@/components/common/StatCard.vue'
@@ -37,13 +37,6 @@ const predictionLabel = computed(() =>
 
 const featureCards = [
   {
-    title: '出水浊度预测',
-    desc: '输入 t 时刻水质与投药量，预测 t + 48 min 出水浊度',
-    icon: TrendCharts,
-    route: '/prediction/turbidity',
-    accent: '#22d3ee'
-  },
-  {
     title: '加药量推荐',
     desc: '给定目标出水浊度，推荐安全且相对较低的混凝剂投加量',
     icon: MagicStick,
@@ -51,10 +44,10 @@ const featureCards = [
     accent: '#a78bfa'
   },
   {
-    title: '矾花图像评估',
-    desc: '上传 t + 24 min 矾花图像，评估混凝状态并预测出水浊度',
+    title: '多模态预测',
+    desc: '结合水质、投药和矾花图像预测出水浊度',
     icon: PictureRounded,
-    route: '/assessment/floc-image',
+    route: '/prediction/multimodal',
     accent: '#4ade80'
   }
 ]
